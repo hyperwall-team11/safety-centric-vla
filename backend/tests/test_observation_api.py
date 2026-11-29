@@ -3,9 +3,18 @@ from datetime import datetime, timedelta, timezone
 
 from fastapi.testclient import TestClient
 
+from app import main
 from app.auth import TokenAuthenticator, token_sha256
+from app.ctl_bridge import MockActionDispatcher
 from app.main import app, seed_rules
-from app.models import HazardClearanceEvidence, HazardStatus, utc_now
+from app.models import (
+    ActionProposal,
+    HazardClearanceEvidence,
+    HazardStatus,
+    Robot,
+    TaskOrder,
+    utc_now,
+)
 from app.store import store
 
 
@@ -54,6 +63,9 @@ class TestObservationApi:
         store.reset()
         seed_rules()
         self.original_authenticator = app.state.token_authenticator
+        self.original_dispatcher = main.action_dispatcher
+        self.dispatcher = MockActionDispatcher()
+        main.action_dispatcher = self.dispatcher
         app.state.token_authenticator = TokenAuthenticator.disabled()
         self.client = TestClient(app)
         zone = self.client.post(
@@ -79,6 +91,7 @@ class TestObservationApi:
 
     def teardown_method(self) -> None:
         app.state.token_authenticator = self.original_authenticator
+        main.action_dispatcher = self.original_dispatcher
 
     def test_single_camera_observation_opens_critical_hazard(self) -> None:
         response = self.client.post(
@@ -229,3 +242,55 @@ class TestObservationApi:
 
         assert viewer.status_code == 403
         assert sensor.status_code == 201, sensor.text
+
+    def test_intrusion_links_robot_in_zone_and_triggers_existing_estop_path(self) -> None:
+        robot = Robot.model_validate({
+            "robot_id": "robot-01",
+            "robot_type": "MOBILE",
+            "control_adapter": "mock-mobile-adapter",
+            "status": "MOVING",
+            "pose": {
+                "frame_id": "world",
+                "position": {"x": 1, "y": 1, "z": 0},
+                "orientation": {"x": 0, "y": 0, "z": 0, "w": 1},
+            },
+            "velocity": {"x": 0.2, "y": 0, "z": 0},
+            "motion_limits": {"max_speed": 1, "max_acceleration": 0.5},
+        })
+        task = TaskOrder.model_validate({
+            "task_id": "task-01",
+            "instruction": "robot-01 로봇을 work-zone으로 이동해",
+            "target_robot_id": "robot-01",
+            "target_object_id": None,
+            "destination": {"type": "ZONE", "zone_id": "work-zone"},
+            "status": "RUNNING",
+        })
+        proposal = ActionProposal.model_validate({
+            "proposal_id": "proposal-01",
+            "task_id": task.task_id,
+            "robot_id": robot.robot_id,
+            "action_type": "MOVE_TO",
+            "parameters": {
+                "target_pose": task.destination.model_dump(mode="json"),
+                "speed_limit": 0.3,
+            },
+            "trajectory": None,
+            "frame_id": "world",
+            "speed_limit": 0.3,
+            "model_name": "test",
+            "model_version": "1",
+            "status": "EXECUTING",
+        })
+        with store.lock:
+            store.robots[robot.robot_id] = robot
+            store.tasks[task.task_id] = task
+            store.proposals[proposal.proposal_id] = proposal
+
+        response = self.client.post(
+            "/observations",
+            json=observation_payload("obs-estop", "cctv-01"),
+        )
+
+        assert response.status_code == 201, response.text
+        assert response.json()["hazard_event"]["related_robot_ids"] == ["robot-01"]
+        assert [command["active"] for command in self.dispatcher.estop_commands] == [True]

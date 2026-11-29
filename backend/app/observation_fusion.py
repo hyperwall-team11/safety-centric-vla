@@ -13,6 +13,7 @@ from .models import (
     HazardType,
     Observation,
     PositionSource,
+    Robot,
     Sensor,
     Zone,
     ZoneType,
@@ -109,13 +110,19 @@ def _polygon_ring(zone: Zone) -> list[tuple[float, float]] | None:
     return ring if abs(area_twice) > _GEOMETRY_EPSILON else None
 
 
-def point_is_in_zone(observation: Observation, zone: Zone) -> bool:
-    if observation.frame_id != zone.frame_id:
+def position_is_in_zone(
+    *,
+    frame_id: str,
+    x: float,
+    y: float,
+    zone: Zone,
+) -> bool:
+    if frame_id != zone.frame_id:
         return False
     ring = _polygon_ring(zone)
     if ring is None:
         return False
-    point = (observation.position.x, observation.position.y)
+    point = (x, y)
     inside = False
     for start, end in zip(ring, ring[1:]):
         if _on_segment(point, start, end):
@@ -129,6 +136,15 @@ def point_is_in_zone(observation: Observation, zone: Zone) -> bool:
             if point[0] < intersection_x:
                 inside = not inside
     return inside
+
+
+def point_is_in_zone(observation: Observation, zone: Zone) -> bool:
+    return position_is_in_zone(
+        frame_id=observation.frame_id,
+        x=observation.position.x,
+        y=observation.position.y,
+        zone=zone,
+    )
 
 
 def resolve_observation_zone(
@@ -240,6 +256,7 @@ def fuse_observation(
     sensor: Sensor,
     *,
     sensors: Iterable[Sensor],
+    robots: Iterable[Robot] = (),
     zones: Iterable[Zone],
     observations: Mapping[str, Observation],
     hazards: MutableMapping[str, HazardEvent],
@@ -261,6 +278,16 @@ def fuse_observation(
     ):
         return ObservationFusionResult(status=FusionStatus.NO_HAZARD, hazard=None)
 
+    related_robot_ids = sorted(
+        robot.robot_id
+        for robot in robots
+        if position_is_in_zone(
+            frame_id=robot.pose.frame_id,
+            x=robot.pose.position.x,
+            y=robot.pose.position.y,
+            zone=zone,
+        )
+    )
     hazard = _matching_hazard(
         observation,
         zone,
@@ -272,7 +299,7 @@ def fuse_observation(
             hazard_type=HazardType.WORKER_INTRUSION,
             severity=HazardSeverity.CRITICAL,
             source_observation_ids=[observation.observation_id],
-            related_robot_ids=[],
+            related_robot_ids=related_robot_ids,
             related_worker_ids=(
                 [] if observation.track_id is None else [observation.track_id]
             ),
@@ -292,6 +319,9 @@ def fuse_observation(
             and observation.track_id not in hazard.related_worker_ids
         ):
             hazard.related_worker_ids.append(observation.track_id)
+        hazard.related_robot_ids = sorted(
+            set(hazard.related_robot_ids) | set(related_robot_ids)
+        )
         hazard.confidence = max(hazard.confidence, observation.confidence)
         hazard.last_observed_at = max(
             hazard.last_observed_at or observation.timestamp,

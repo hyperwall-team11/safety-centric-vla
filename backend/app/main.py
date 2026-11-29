@@ -1417,6 +1417,7 @@ def create_observation(
             stored,
             sensor,
             sensors=store.sensors.values(),
+            robots=store.robots.values(),
             zones=store.zones.values(),
             observations=store.observations,
             hazards=store.hazards,

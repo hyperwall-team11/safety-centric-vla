@@ -1,6 +1,6 @@
 from datetime import datetime, timedelta, timezone
 
-from app.models import Observation, Sensor, Zone
+from app.models import Observation, Robot, Sensor, Zone
 from app.observation_fusion import (
     FusionStatus,
     fuse_observation,
@@ -67,6 +67,22 @@ def observation(
     })
 
 
+def robot(*, x: float = 1, y: float = 1) -> Robot:
+    return Robot.model_validate({
+        "robot_id": "robot-01",
+        "robot_type": "MOBILE",
+        "control_adapter": "mock-mobile-adapter",
+        "status": "IDLE",
+        "pose": {
+            "frame_id": "world",
+            "position": {"x": x, "y": y, "z": 0},
+            "orientation": {"x": 0, "y": 0, "z": 0, "w": 1},
+        },
+        "velocity": {"x": 0, "y": 0, "z": 0},
+        "motion_limits": {"max_speed": 1, "max_acceleration": 0.5},
+    })
+
+
 def test_world_position_resolves_polygon_boundary_and_interior() -> None:
     target = zone("keep-out", "KEEP_OUT", [[0, 0], [2, 0], [2, 2], [0, 2]])
 
@@ -128,6 +144,7 @@ def test_one_cctv_opens_critical_intrusion_without_waiting_for_second() -> None:
         detected,
         first_sensor,
         sensors=[first_sensor, second_sensor],
+        robots=[robot()],
         zones=[keep_out],
         observations=observations,
         hazards=hazards,
@@ -137,6 +154,7 @@ def test_one_cctv_opens_critical_intrusion_without_waiting_for_second() -> None:
     assert result.hazard is not None
     assert result.hazard.severity == "CRITICAL"
     assert result.hazard.hazard_type == "WORKER_INTRUSION"
+    assert result.hazard.related_robot_ids == ["robot-01"]
     assert result.missing_sensor_ids == ("cctv-02",)
     assert list(hazards) == [result.hazard.hazard_id]
 
