@@ -1,15 +1,42 @@
 from __future__ import annotations
 
-from math import isfinite
-from typing import Iterable
+from dataclasses import dataclass
+from enum import Enum
+from math import dist, isfinite
+from typing import Iterable, Mapping, MutableMapping
 
-from .models import Observation, PositionSource, Sensor, Zone, ZoneType
+from .models import (
+    DetectedType,
+    HazardEvent,
+    HazardSeverity,
+    HazardStatus,
+    HazardType,
+    Observation,
+    PositionSource,
+    Sensor,
+    Zone,
+    ZoneType,
+)
 
 
 # docs/ontology-schema-v1.1.md §6의 Observation 병합 기준.
 FUSION_TIME_WINDOW_SECONDS = 1.0
 FUSION_DISTANCE_METERS = 1.5
 _GEOMETRY_EPSILON = 1e-9
+
+
+class FusionStatus(str, Enum):
+    NO_HAZARD = "NO_HAZARD"
+    UNMAPPED = "UNMAPPED"
+    OPENED = "OPENED"
+    MERGED = "MERGED"
+
+
+@dataclass(frozen=True)
+class ObservationFusionResult:
+    status: FusionStatus
+    hazard: HazardEvent | None
+    missing_sensor_ids: tuple[str, ...] = ()
 
 
 def _xy(value: object) -> tuple[float, float]:
@@ -136,3 +163,152 @@ def resolve_observation_zone(
         ]
         return covered[0] if len(covered) == 1 else None
     return None
+
+
+def _observations_are_close(
+    first: Observation,
+    second: Observation,
+) -> bool:
+    if abs((first.timestamp - second.timestamp).total_seconds()) > FUSION_TIME_WINDOW_SECONDS:
+        return False
+    if (
+        first.position_source == PositionSource.WORLD
+        and second.position_source == PositionSource.WORLD
+    ):
+        return dist(
+            (first.position.x, first.position.y, first.position.z),
+            (second.position.x, second.position.y, second.position.z),
+        ) <= FUSION_DISTANCE_METERS
+    return True
+
+
+def _matching_hazard(
+    observation: Observation,
+    zone: Zone,
+    observations: Mapping[str, Observation],
+    hazards: Iterable[HazardEvent],
+) -> HazardEvent | None:
+    candidates: list[tuple[object, HazardEvent]] = []
+    for hazard in hazards:
+        if (
+            hazard.hazard_type != HazardType.WORKER_INTRUSION
+            or hazard.status == HazardStatus.RESOLVED
+            or hazard.zone_id != zone.zone_id
+        ):
+            continue
+        source_observations = [
+            observations[source_id]
+            for source_id in hazard.source_observation_ids
+            if source_id in observations
+        ]
+        matching_sources = [
+            source
+            for source in source_observations
+            if _observations_are_close(observation, source)
+        ]
+        if matching_sources:
+            candidates.append(
+                (max(source.timestamp for source in matching_sources), hazard)
+            )
+    if not candidates:
+        return None
+    candidates.sort(key=lambda item: item[0], reverse=True)
+    return candidates[0][1]
+
+
+def _missing_covering_sensors(
+    hazard: HazardEvent,
+    zone: Zone,
+    sensors: Iterable[Sensor],
+    observations: Mapping[str, Observation],
+) -> tuple[str, ...]:
+    covering_ids = {
+        candidate.sensor_id
+        for candidate in sensors
+        if zone.zone_id in candidate.covered_zone_ids
+    }
+    confirming_ids = {
+        observations[source_id].sensor_id
+        for source_id in hazard.source_observation_ids
+        if source_id in observations
+    }
+    return tuple(sorted(covering_ids - confirming_ids))
+
+
+def fuse_observation(
+    observation: Observation,
+    sensor: Sensor,
+    *,
+    sensors: Iterable[Sensor],
+    zones: Iterable[Zone],
+    observations: Mapping[str, Observation],
+    hazards: MutableMapping[str, HazardEvent],
+) -> ObservationFusionResult:
+    """Fuse one raw Observation into a conservative worker-intrusion event.
+
+    A single CCTV detection in a KEEP_OUT Zone opens CRITICAL immediately.
+    Other covering cameras are reported as missing evidence but never downgrade
+    or suppress that event. This implements OR fusion and keeps camera gaps
+    fail-closed instead of interpreting missing detections as a clear scene.
+    """
+
+    zone = resolve_observation_zone(observation, sensor, zones)
+    if zone is None:
+        return ObservationFusionResult(status=FusionStatus.UNMAPPED, hazard=None)
+    if (
+        observation.detected_type != DetectedType.WORKER
+        or zone.zone_type != ZoneType.KEEP_OUT
+    ):
+        return ObservationFusionResult(status=FusionStatus.NO_HAZARD, hazard=None)
+
+    hazard = _matching_hazard(
+        observation,
+        zone,
+        observations,
+        hazards.values(),
+    )
+    if hazard is None:
+        hazard = HazardEvent(
+            hazard_type=HazardType.WORKER_INTRUSION,
+            severity=HazardSeverity.CRITICAL,
+            source_observation_ids=[observation.observation_id],
+            related_robot_ids=[],
+            related_worker_ids=(
+                [] if observation.track_id is None else [observation.track_id]
+            ),
+            zone_id=zone.zone_id,
+            status=HazardStatus.OPEN,
+            confidence=observation.confidence,
+            detected_at=observation.timestamp,
+            last_observed_at=observation.timestamp,
+        )
+        hazards[hazard.hazard_id] = hazard
+        fusion_status = FusionStatus.OPENED
+    else:
+        if observation.observation_id not in hazard.source_observation_ids:
+            hazard.source_observation_ids.append(observation.observation_id)
+        if (
+            observation.track_id is not None
+            and observation.track_id not in hazard.related_worker_ids
+        ):
+            hazard.related_worker_ids.append(observation.track_id)
+        hazard.confidence = max(hazard.confidence, observation.confidence)
+        hazard.last_observed_at = max(
+            hazard.last_observed_at or observation.timestamp,
+            observation.timestamp,
+        )
+        hazard.status = HazardStatus.OPEN
+        hazard.resolved_at = None
+        hazard.resolved_by = None
+        fusion_status = FusionStatus.MERGED
+
+    return ObservationFusionResult(
+        status=fusion_status,
+        hazard=hazard,
+        missing_sensor_ids=_missing_covering_sensors(
+            hazard,
+            zone,
+            sensors,
+            observations,
+        ),
+    )

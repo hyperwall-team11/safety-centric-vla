@@ -1,15 +1,24 @@
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 from app.models import Observation, Sensor, Zone
-from app.observation_fusion import point_is_in_zone, resolve_observation_zone
+from app.observation_fusion import (
+    FusionStatus,
+    fuse_observation,
+    point_is_in_zone,
+    resolve_observation_zone,
+)
 
 
 NOW = datetime(2026, 11, 29, 9, 0, tzinfo=timezone.utc)
 
 
-def sensor(*, covered_zone_ids: list[str]) -> Sensor:
+def sensor(
+    *,
+    sensor_id: str = "cctv-01",
+    covered_zone_ids: list[str],
+) -> Sensor:
     return Sensor.model_validate({
-        "sensor_id": "cctv-01",
+        "sensor_id": sensor_id,
         "sensor_type": "CCTV",
         "source_uri": "rtsp://cctv-01",
         "frame_id": "camera-01",
@@ -35,15 +44,24 @@ def zone(zone_id: str, zone_type: str, points: list[list[float]]) -> Zone:
     })
 
 
-def observation(*, source: str = "WORLD", x: float = 1, y: float = 1) -> Observation:
+def observation(
+    *,
+    observation_id: str = "obs-01",
+    sensor_id: str = "cctv-01",
+    source: str = "WORLD",
+    x: float = 1,
+    y: float = 1,
+    timestamp: datetime = NOW,
+    confidence: float = 0.9,
+) -> Observation:
     return Observation.model_validate({
-        "observation_id": "obs-01",
-        "sensor_id": "cctv-01",
-        "timestamp": NOW,
+        "observation_id": observation_id,
+        "sensor_id": sensor_id,
+        "timestamp": timestamp,
         "detected_type": "WORKER",
         "position": {"x": x, "y": y, "z": 0},
         "frame_id": "world",
-        "confidence": 0.9,
+        "confidence": confidence,
         "track_id": "worker-01",
         "position_source": source,
     })
@@ -96,3 +114,120 @@ def test_image_only_observation_is_not_spatially_resolved() -> None:
         sensor(covered_zone_ids=["zone-a"]),
         [target],
     ) is None
+
+
+def test_one_cctv_opens_critical_intrusion_without_waiting_for_second() -> None:
+    keep_out = zone("keep-out", "KEEP_OUT", [[0, 0], [2, 0], [2, 2], [0, 2]])
+    first_sensor = sensor(sensor_id="cctv-01", covered_zone_ids=["keep-out"])
+    second_sensor = sensor(sensor_id="cctv-02", covered_zone_ids=["keep-out"])
+    detected = observation()
+    observations = {detected.observation_id: detected}
+    hazards = {}
+
+    result = fuse_observation(
+        detected,
+        first_sensor,
+        sensors=[first_sensor, second_sensor],
+        zones=[keep_out],
+        observations=observations,
+        hazards=hazards,
+    )
+
+    assert result.status == FusionStatus.OPENED
+    assert result.hazard is not None
+    assert result.hazard.severity == "CRITICAL"
+    assert result.hazard.hazard_type == "WORKER_INTRUSION"
+    assert result.missing_sensor_ids == ("cctv-02",)
+    assert list(hazards) == [result.hazard.hazard_id]
+
+
+def test_second_cctv_merges_within_schema_time_and_distance() -> None:
+    keep_out = zone("keep-out", "KEEP_OUT", [[0, 0], [4, 0], [4, 4], [0, 4]])
+    first_sensor = sensor(sensor_id="cctv-01", covered_zone_ids=["keep-out"])
+    second_sensor = sensor(sensor_id="cctv-02", covered_zone_ids=["keep-out"])
+    first = observation(confidence=0.7)
+    second = observation(
+        observation_id="obs-02",
+        sensor_id="cctv-02",
+        x=2.4,
+        timestamp=NOW + timedelta(seconds=1),
+        confidence=0.95,
+    )
+    observations = {first.observation_id: first}
+    hazards = {}
+    opened = fuse_observation(
+        first,
+        first_sensor,
+        sensors=[first_sensor, second_sensor],
+        zones=[keep_out],
+        observations=observations,
+        hazards=hazards,
+    )
+    observations[second.observation_id] = second
+
+    merged = fuse_observation(
+        second,
+        second_sensor,
+        sensors=[first_sensor, second_sensor],
+        zones=[keep_out],
+        observations=observations,
+        hazards=hazards,
+    )
+
+    assert merged.status == FusionStatus.MERGED
+    assert merged.hazard is opened.hazard
+    assert merged.hazard is not None
+    assert merged.hazard.source_observation_ids == ["obs-01", "obs-02"]
+    assert merged.hazard.confidence == 0.95
+    assert merged.hazard.last_observed_at == second.timestamp
+    assert merged.missing_sensor_ids == ()
+
+
+def test_world_detections_outside_distance_create_separate_hazards() -> None:
+    keep_out = zone("keep-out", "KEEP_OUT", [[0, 0], [5, 0], [5, 5], [0, 5]])
+    camera = sensor(covered_zone_ids=["keep-out"])
+    first = observation(x=0.5)
+    far = observation(observation_id="obs-far", x=3.0)
+    observations = {first.observation_id: first}
+    hazards = {}
+    fuse_observation(
+        first,
+        camera,
+        sensors=[camera],
+        zones=[keep_out],
+        observations=observations,
+        hazards=hazards,
+    )
+    observations[far.observation_id] = far
+
+    result = fuse_observation(
+        far,
+        camera,
+        sensors=[camera],
+        zones=[keep_out],
+        observations=observations,
+        hazards=hazards,
+    )
+
+    assert result.status == FusionStatus.OPENED
+    assert len(hazards) == 2
+
+
+def test_worker_in_work_zone_does_not_create_intrusion_hazard() -> None:
+    work = zone("work", "WORK", [[0, 0], [2, 0], [2, 2], [0, 2]])
+    camera = sensor(covered_zone_ids=["work"])
+    detected = observation()
+    hazards = {}
+
+    result = fuse_observation(
+        detected,
+        camera,
+        sensors=[camera],
+        zones=[work],
+        observations={detected.observation_id: detected},
+        hazards=hazards,
+    )
+
+    assert result.status == FusionStatus.NO_HAZARD
+    assert result.hazard is None
+    assert hazards == {}
