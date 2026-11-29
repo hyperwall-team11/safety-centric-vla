@@ -220,3 +220,19 @@ CV가 Florence-2 VLM 추론, 위치 확인, 작업자 위험 이벤트 생성을
 `fall_vlm.py`는 서로 다른 ROS stamp의 CCTV 04 프레임에서, 카메라 보정값으로 잘라낸 후방 작업 통로를 Florence-2에 입력합니다. 바닥에 누운 작업자를 대상으로 구문 접지를 수행하고, CCTV 04에서 가로로 누운 검출과 해당 바닥 구역 안의 위치를 확인합니다. 5장 중 2장 이상에서 확인되면 기존 Backend 위험 API를 사용해 작업자 낙상 경고를 등록합니다.
 
 기본 모델은 `florence-community/Florence-2-base`이며, `WAREHOUSE_FALL_MODEL`에 캐시된 로컬 폴더를 지정할 수 있습니다. 제품 구역과 카메라에 맞춘 발표용 검증입니다. 화면 조작과 증거 기록은 [창고 시연](../docs/warehouse-presentation.md)에 있습니다.
+
+### 낙상자 점검 정확도 측정
+
+`fall_eval.py`는 정답이 정해진 CCTV 04 프레임으로 위 점검의 정확도를 잽니다. 낙상자가 바닥 구역 안에 있는 프레임(`--fallen`)과 없는 프레임(`--normal`, 서 있는 작업자 포함 권장)을 촬영 순서대로 넣습니다. Florence-2는 프레임마다 한 번만 실행하고 원본 예측을 `predictions.jsonl`에 저장하므로, 가로세로 비율 하한이나 경고 규칙을 바꿔 다시 채점할 때는 모델 없이 `--rescore`를 씁니다.
+
+```bash
+python fall_eval.py --camera <시연 로그>/data/scene.json --polygon '<FALL_ZONE JSON>' \
+  --fallen fall/*.jpg --normal normal/*.jpg --output vlm_results/fall_eval
+python fall_eval.py --camera <시연 로그>/data/scene.json --polygon '<FALL_ZONE JSON>' \
+  --rescore vlm_results/fall_eval/predictions.jsonl --aspects 1.2,1.35,1.5
+```
+
+- 프레임 단위: 낙상 프레임 중 검출한 비율(`frame_recall`), 정상 프레임 중 낙상으로 본 비율(`frame_false_alarm_rate`). 놓친 프레임과 잘못 표시한 프레임 이름이 남습니다.
+- 경고 단위: 각 묶음에서 연속 5장 창을 한 장씩 밀며 2장 이상이면 경고로 셉니다(발표 콘솔 규칙, `--window`·`--min-positive`로 변경). 프레임이 연속 촬영이라고 가정합니다.
+- `model_ms`는 잘라낸 프레임 한 장의 모델 호출 시간(평균, nearest-rank p95)입니다.
+- 결과는 넣은 프레임·카메라·구역에서만 유효합니다. 2026-11-29 기준 실제 낙상·정상 프레임으로는 아직 측정하지 않았습니다.
