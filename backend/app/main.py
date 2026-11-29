@@ -31,7 +31,6 @@ from pydantic import AwareDatetime, BaseModel
 from .action_planner import (
     ActionPlanningError,
     ActionProviderError,
-    RuleBasedActionPlanner,
 )
 from .auth import TokenAuthenticator, websocket_bearer_token
 from .closed_loop_executor import ClosedLoopConfig, ClosedLoopExecutor
@@ -88,6 +87,7 @@ from .models import (
     utc_now,
 )
 from .openvla_adapter import convert_openvla_action_7d
+from .planner_factory import action_planner_from_environment
 from .safety import (
     SENSOR_FRAME_TIMEOUT,
     WORKER_SNAPSHOT_MAX_AGE_SECONDS,
@@ -132,7 +132,7 @@ app.mount(
     StaticFiles(directory=CONSOLE_DIR),
     name="console-assets",
 )
-planner = RuleBasedActionPlanner()
+planner = action_planner_from_environment()
 twin_simulator: TwinSimulator = HttpTwinSimulator()
 ACTIVE_PROPOSAL_STATUSES = {
     ProposalStatus.PROPOSED,
