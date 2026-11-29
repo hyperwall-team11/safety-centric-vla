@@ -408,7 +408,9 @@ Zone을 결정할 수 없는 관측도 원본은 저장하지만 공간 HazardEv
 소스는 같은 Zone으로 매핑된 경우 병합한다. `source_observation_ids`에는 실제 저장 ID를 모두
 남기고 `confidence`는 최댓값, `last_observed_at`은 최신 발생 시각으로 갱신한다. 새 위험
 관측은 기존 CV clearance보다 우선하므로 `ACKNOWLEDGED` 이벤트를 `OPEN`으로 되돌리고 이전
-clearance를 폐기한다.
+clearance를 폐기한다. 위험 Zone polygon 안에 현재 pose가 있는 Robot은
+`related_robot_ids`에 연결하며, 해당 Robot이 실행 중이면 기존 HazardEvent E-Stop 경로를
+즉시 호출한다.
 
 ### 3.7 HazardEvent
 

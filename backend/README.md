@@ -366,6 +366,37 @@ Closed-Loop Worker의 기본 실패 정책은 다음과 같습니다.
 
 Worker가 비활성화된 수동 API 모드의 기존 전이는 유지됩니다. `UNSUPPORTED`는 TaskOrder `PLANNING`·Robot `HOLD`, `TIMEOUT`은 TaskOrder `FAILED`·Robot `HOLD`, `HW_ERROR`는 TaskOrder `FAILED`·Robot `ERROR`입니다.
 
+## Observation 등록과 CCTV 융합
+
+먼저 `PUT /sensors/{sensor_id}`와 `POST /zones`로 CCTV와 감시 Zone을 등록한 뒤 원시 탐지
+결과를 전송합니다. 인증을 사용하면 `SENSOR` 또는 `CV` 역할 토큰이 필요합니다.
+
+```bash
+curl -X POST http://127.0.0.1:8000/observations \
+  -H 'Content-Type: application/json' \
+  -d '{
+    "observation_id":"obs-cctv-01-0001",
+    "sensor_id":"cctv-01",
+    "timestamp":"2026-11-29T09:00:00Z",
+    "detected_type":"WORKER",
+    "position":{"x":1.0,"y":1.0,"z":0.0},
+    "frame_id":"world",
+    "confidence":0.94,
+    "track_id":"worker-01",
+    "position_source":"WORLD"
+  }'
+```
+
+`KEEP_OUT` 안의 작업자는 한 CCTV에서만 탐지해도 즉시 `CRITICAL WORKER_INTRUSION`으로
+등록합니다. 다른 커버 CCTV가 아직 확인하지 않았으면 응답의 `missing_sensor_ids`에 남기며,
+이를 작업자 없음으로 해석하지 않습니다. 발생 시각 1.0초 이내, WORLD 거리 1.5m 이내의
+관측은 같은 HazardEvent로 병합하고 실제 Observation ID, 최대 confidence, 최신
+`last_observed_at`을 보존합니다. 위험 Zone 안에 있는 Robot은 `related_robot_ids`에 연결되어
+실행 중이면 기존 E-Stop 경로가 동작합니다.
+
+원본 관측은 `GET /api/v1/objects/Observation` 또는 `WS /ws/state`로 확인할 수 있습니다.
+기존 CV의 `POST /hazards` 직접 등록 경로도 호환을 위해 유지합니다.
+
 ## 구현된 최소 API
 
 - `POST /robots`

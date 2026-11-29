@@ -2398,7 +2398,9 @@ def create_hazard(hazard: HazardEvent) -> HazardEvent:
             )
 
         # 4. 유효한 HazardEvent만 저장
-        # Observation, Worker는 현재 등록 저장소가 없어 검사 제외
+        # CV 직접 등록 호환 경로의 source ID는 외부 JSONL을 가리킬 수 있으므로
+        # Observation 저장소 존재를 강제하지 않는다. /observations 융합 경로는
+        # 실제 저장된 Observation ID만 source_observation_ids에 넣는다.
         store.hazards[hazard.hazard_id] = hazard
         stop_robot_ids = robots_to_stop(hazard)
         if stop_robot_ids:
