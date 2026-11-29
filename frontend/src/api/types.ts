@@ -80,6 +80,21 @@ export type HazardEvent = {
   resolved_by: "SENSOR_AUTO" | "OPERATOR" | null;
 };
 
+export type HazardClearanceEvidence = {
+  hazard_id: string;
+  observed_at: string;
+  source_sensor_ids: string[];
+  clear_duration_seconds: number;
+  reported_by: string;
+  confirmed_at: string;
+};
+
+export type AuthStatus = {
+  enabled: boolean;
+  subject: string | null;
+  role: string | null;
+};
+
 export type Worker = {
   worker_id: string;
   pose: Pose;
@@ -104,4 +119,15 @@ export type ExecutionLog = {
   result_message: string;
   evaluated_in_ms: number | null;
   triggered_by: "RULE_ENGINE" | "OPERATOR" | "HEARTBEAT_LOSS" | null;
+};
+
+export type SafetyEstopStatus = {
+  active: boolean;
+  operator_active: boolean;
+  hazard_ids: string[];
+  held_robot_ids: string[];
+  held_task_ids: string[];
+  requested_by: string | null;
+  reason: string | null;
+  issued_at: string | null;
 };

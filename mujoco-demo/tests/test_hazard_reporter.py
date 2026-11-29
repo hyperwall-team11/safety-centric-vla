@@ -7,7 +7,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from hazard_reporter import (IntrusionTracker, build_hazard, camera_from_pose, keep_out_ring,
-                             observation_id, point_in_ring, workers_in_zone)
+                             new_run_id, observation_id, point_in_ring, workers_in_zone)
 
 SQUARE = [[-1, -1], [1, -1], [1, 1], [-1, 1], [-1, -1]]
 
@@ -81,6 +81,24 @@ class HazardReporterTests(unittest.TestCase):
         second = tracker.update("cctv_1", True, 4.1)
         self.assertNotEqual(first["hazard_id"], second["hazard_id"])
 
+    def test_clear_entry_emits_operator_pending_evidence(self):
+        tracker = IntrusionTracker(["cctv_1", "cctv_2"])
+        tracker.update("cctv_1", True, 0.0)
+        trigger = tracker.update("cctv_1", True, 0.1)
+        tracker.mark_reported()
+        tracker.update("cctv_1", False, 2.2)
+        observed_at = datetime(2026, 11, 25, tzinfo=timezone.utc)
+        tracker.update("cctv_2", False, 2.3, detected_at=observed_at)
+
+        clearance = tracker.clearance()
+
+        self.assertEqual(clearance["hazard_id"], trigger["hazard_id"])
+        self.assertEqual(clearance["source_sensor_ids"], ["cctv_1", "cctv_2"])
+        self.assertEqual(clearance["clear_duration_seconds"], 2.0)
+        self.assertEqual(clearance["observed_at"], observed_at.isoformat())
+        tracker.mark_clearance_reported()
+        self.assertIsNone(tracker.clearance())
+
     def test_failed_report_is_retried_with_the_same_hazard_id(self):
         tracker = IntrusionTracker(["cctv_1"])
         tracker.update("cctv_1", True, 0.0)
@@ -144,9 +162,18 @@ class HazardReporterTests(unittest.TestCase):
         self.assertNotIn("status", hazard)
 
     def test_observation_id_is_stable(self):
-        self.assertEqual(observation_id("cctv_1", 1, 2, 0), observation_id("cctv_1", 1, 2, 0))
-        self.assertNotEqual(observation_id("cctv_1", 1, 2, 0), observation_id("cctv_2", 1, 2, 0))
+        self.assertEqual(observation_id("run-a", "cctv_1", 1, 2, 0), observation_id("run-a", "cctv_1", 1, 2, 0))
+        self.assertNotEqual(observation_id("run-a", "cctv_1", 1, 2, 0), observation_id("run-a", "cctv_2", 1, 2, 0))
 
+    def test_observation_id_differs_between_runs_with_the_same_stamp(self):
+        # 시뮬레이션 시각은 실행마다 0부터 다시 시작한다.
+        self.assertNotEqual(observation_id("run-a", "cctv_1", 0, 0, 0), observation_id("run-b", "cctv_1", 0, 0, 0))
+
+    def test_run_id_is_unique_per_start_and_shows_the_start_time(self):
+        now = datetime(2026, 11, 25, 1, 2, 3, tzinfo=timezone.utc)
+        first, second = new_run_id(now), new_run_id(now)
+        self.assertTrue(first.startswith("run-20261125T010203Z-"))
+        self.assertNotEqual(first, second)
 
 if __name__ == "__main__":
     unittest.main()

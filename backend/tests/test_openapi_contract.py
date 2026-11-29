@@ -29,7 +29,9 @@ class OpenApiContractTest(unittest.TestCase):
             ("POST", "/task-orders/preview/batch"),
             ("POST", "/task-orders/from-natural-language"),
             ("GET", "/task-orders/{task_id}"),
+            ("POST", "/task-orders/{task_id}/resume-proposal"),
             ("POST", "/task-orders/{task_id}/action-proposals"),
+            ("POST", "/task-orders/{task_id}/openvla-actions"),
             ("GET", "/task-orders/{task_id}/action-proposals"),
             ("POST", "/action-proposals"),
             ("POST", "/action-proposals/{proposal_id}/evaluate"),
@@ -39,14 +41,18 @@ class OpenApiContractTest(unittest.TestCase):
             ("GET", "/hazards"),
             ("POST", "/hazards"),
             ("POST", "/hazards/{hazard_id}/resolve"),
+            ("POST", "/hazards/{hazard_id}/clearance"),
+            ("GET", "/safety/estop"),
+            ("POST", "/safety/estop"),
+            ("POST", "/safety/estop/release"),
             ("GET", "/safety-rules"),
             ("GET", "/execution-logs"),
         }
 
         self.assertEqual(schema["info"]["version"], "0.2.0")
-        self.assertEqual(len(schema["paths"]), 23)
+        self.assertEqual(len(schema["paths"]), 28)
         self.assertEqual(actual_operations, expected_operations)
-        self.assertEqual(len(actual_operations), 29)
+        self.assertEqual(len(actual_operations), 35)
         self.assertEqual(
             schema["components"]["securitySchemes"]["BearerAuth"]["scheme"],
             "bearer",
