@@ -164,7 +164,7 @@ cd backend
 BACKEND_TWIN_SIMULATION_ENABLED=1 python3 -m uvicorn app.main:app
 ```
 
-다른 주소면 `BACKEND_TWIN_SIMULATE_URL`을 지정합니다. 활성화하면 서비스가 꺼져 있거나 Worker 스냅샷이 없을 때 이동 제안이 모두 거부됩니다(Fail-Closed). 동작 규칙은 [API 명세 3.9절](../docs/backend-api-spec-v0.2.md)을 참고합니다.
+다른 주소면 `BACKEND_TWIN_SIMULATE_URL`을 지정합니다. 활성화하면 서비스가 꺼져 있거나 Worker 스냅샷이 없을 때 이동 제안이 모두 거부됩니다(Fail-Closed). 동작 규칙은 [API 명세 3.10절](../docs/backend-api-spec-v0.2.md)을 참고합니다.
 
 ## 테스트
 
