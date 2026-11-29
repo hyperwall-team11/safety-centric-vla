@@ -22,6 +22,7 @@ class OpenApiContractTest(unittest.TestCase):
             ("POST", "/zones"),
             ("GET", "/zones"),
             ("PUT", "/sensors/{sensor_id}"),
+            ("POST", "/observations"),
             ("GET", "/workers/snapshot"),
             ("PUT", "/workers/snapshot"),
             ("GET", "/task-orders"),
@@ -50,9 +51,9 @@ class OpenApiContractTest(unittest.TestCase):
         }
 
         self.assertEqual(schema["info"]["version"], "0.2.0")
-        self.assertEqual(len(schema["paths"]), 28)
+        self.assertEqual(len(schema["paths"]), 29)
         self.assertEqual(actual_operations, expected_operations)
-        self.assertEqual(len(actual_operations), 35)
+        self.assertEqual(len(actual_operations), 36)
         self.assertEqual(
             schema["components"]["securitySchemes"]["BearerAuth"]["scheme"],
             "bearer",

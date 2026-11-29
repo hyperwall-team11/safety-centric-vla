@@ -37,7 +37,7 @@
 
 ## 2. 구현 엔드포인트
 
-현재 구현은 28개 path, 35개 HTTP operation으로 구성된다. 아래 표는 공개 HTTP API를
+현재 구현은 29개 path, 36개 HTTP operation으로 구성된다. 아래 표는 공개 HTTP API를
 정리하며, 호출 가능한 스키마는 실행 중인 Backend의 `/openapi.json`에서도 확인할 수 있다.
 
 | Method | Path | 성공 | 용도 |
@@ -52,6 +52,7 @@
 | `POST` | `/zones` | `201` | Zone 등록 |
 | `GET` | `/zones` | `200` | Zone 전체 조회 |
 | `PUT` | `/sensors/{sensor_id}` | `200` | Sensor 등록·갱신 |
+| `POST` | `/observations` | `201` | Observation 등록 및 HazardEvent 융합 |
 | `GET` | `/workers/snapshot` | `200`, `404` | 최신 전체 Worker 관측 스냅샷 조회 |
 | `PUT` | `/workers/snapshot` | `200` | 전체 Worker 관측 스냅샷 교체 |
 | `GET` | `/task-orders` | `200` | TaskOrder 필터·정렬·페이지 목록 조회 |
@@ -91,6 +92,7 @@
 
 - `Robot`
 - `Sensor`
+- `Observation`
 - `Worker`
 - `PhysicalObject`
 - `Zone`
@@ -100,13 +102,13 @@
 - `SafetyRule`
 - `ExecutionLog`
 
-`offset`(기본 0)과 `limit`(기본 50, 최대 100)으로 조회 범위를 제한하며, 응답의 `X-Total-Count`는 페이지네이션 전 전체 건수다. Worker를 제외한 타입은 저장된 객체가 없으면 `200`과 빈 배열 `[]`을 반환한다. Worker 관측 스냅샷이 한 번도 들어오지 않았으면 `404`를 반환하고, 관측 결과 작업자가 없으면 `200`, `[]`, 관측 시각 `X-Observed-At`을 반환한다. 지원하지 않는 타입이나 대소문자가 다른 값은 `422`를 반환한다. `SafetyRule`은 저장소가 빈 경우 기본 규칙을 생성한 뒤 반환한다. `Observation`은 현재 저장 계층이 없어 조회 대상에서 제외한다.
+`offset`(기본 0)과 `limit`(기본 50, 최대 100)으로 조회 범위를 제한하며, 응답의 `X-Total-Count`는 페이지네이션 전 전체 건수다. Worker를 제외한 타입은 저장된 객체가 없으면 `200`과 빈 배열 `[]`을 반환한다. Worker 관측 스냅샷이 한 번도 들어오지 않았으면 `404`를 반환하고, 관측 결과 작업자가 없으면 `200`, `[]`, 관측 시각 `X-Observed-At`을 반환한다. 지원하지 않는 타입이나 대소문자가 다른 값은 `422`를 반환한다. `SafetyRule`은 저장소가 빈 경우 기본 규칙을 생성한 뒤 반환한다. 등록된 Observation은 `type=Observation`으로 조회한다.
 
 이 API는 저장소에 보관된 조회 시점의 스냅샷을 제공할 뿐 현재 안전 상태나 관측 최신성을 보장하지 않는다. 안전 판단에 사용할 때는 Robot의 `updated_at`·`last_heartbeat_at`, Sensor의 `last_frame_at`, Worker의 `X-Observed-At`과 각 Worker의 `last_seen_at`을 기존 최신성 정책과 비교해야 하며, Action 실행 승인에는 반드시 Backend의 평가·실행 API를 사용한다.
 
 WebSocket `WS /ws/state`는 연결 직후와 상태 변경 시 전체 상태 스냅샷을 전송한다. 연속 변경은 200ms 전송 간격 안에서 최신 전체 상태 하나로 합치며, 상태 변경이 없어도 15초마다 같은 형식의 스냅샷을 heartbeat로 전송한다. 이 heartbeat는 상태 구독 연결 유지용이며 ROS 2 안전 heartbeat나 Sensor·Worker 관측 최신성을 대신하지 않는다. WebSocket 경로는 HTTP OpenAPI path·operation 수에 포함하지 않는다.
 
-스냅샷은 `type=STATE_SNAPSHOT`, 단조 증가하는 `revision`, 서버 전송 시각 `observed_at`과 함께 Robot, Sensor, Worker, PhysicalObject, Zone, TaskOrder, ActionProposal, HazardEvent, SafetyRule 및 최근 ExecutionLog 100건을 포함한다. Worker 관측이 한 번도 없으면 `workers=null`, 관측 결과 작업자가 없으면 `workers=[]`이며, `workers_observed_at`으로 관측 시각을 제공한다. 관측 유효성은 WebSocket 연결 여부가 아니라 기존 `last_frame_at`, `workers_observed_at` 기준으로 판단한다. 전체 ExecutionLog는 `GET /execution-logs`로 조회한다. 현재는 재연결 시 delta 복구 없이 항상 전체 스냅샷을 보낸다.
+스냅샷은 `type=STATE_SNAPSHOT`, 단조 증가하는 `revision`, 서버 전송 시각 `observed_at`과 함께 Robot, Sensor, Observation, Worker, PhysicalObject, Zone, TaskOrder, ActionProposal, HazardEvent, SafetyRule 및 최근 ExecutionLog 100건을 포함한다. Worker 관측이 한 번도 없으면 `workers=null`, 관측 결과 작업자가 없으면 `workers=[]`이며, `workers_observed_at`으로 관측 시각을 제공한다. 관측 유효성은 WebSocket 연결 여부가 아니라 기존 `last_frame_at`, `workers_observed_at` 기준으로 판단한다. 전체 ExecutionLog는 `GET /execution-logs`로 조회한다. 현재는 재연결 시 delta 복구 없이 항상 전체 스냅샷을 보낸다.
 
 ## 3. 데이터 계약
 
@@ -343,7 +345,7 @@ TaskOrder 기반 생성기와 외부 VLA 직접 등록은 현재 `MOVE_TO`와 `M
 4. 대상 로봇 또는 TaskOrder의 `ZONE` 목적지와 연결된 미해제 `CRITICAL` HazardEvent가 없음
 5. `KEEP_OUT` 목적지 및 경로 제한 충족
 6. 관측 안전 규칙을 활성화한 경우 `OBSERVATION_GAP` 및 `SAFETY_DISTANCE` 통과
-7. 사전 시뮬레이션을 활성화한 경우 1~6을 모두 통과한 후보만 MuJoCo ② `COLLISION` 판정 `PASS`(3.9절)
+7. 사전 시뮬레이션을 활성화한 경우 1~6을 모두 통과한 후보만 MuJoCo ② `COLLISION` 판정 `PASS`(3.10절)
 
 빈 `related_robot_ids`는 전역 차단을 뜻하지 않는다. 로봇 ID가 명시적으로 연결되었거나 HazardEvent의 `zone_id`와 TaskOrder 목적지 Zone이 같을 때만 관련 위험으로 판단한다. 좌표 목적지는 Zone 연결을 추론하지 않는다.
 
@@ -387,7 +389,28 @@ Closed-Loop Worker가 활성화된 경우 `UNSUPPORTED`는 성공한 직전 단�
 
 `EXECUTING` Proposal의 RESULT가 기본 120초 안에 도착하지 않으면 Worker가 `TIMEOUT` 결과를 기록한다. TIMEOUT은 실제 동작 결과를 확정할 수 없으므로 자동 재시도하지 않고 TaskOrder `HELD`·Robot `HOLD`로 정지한다. 이 시간은 `BACKEND_CLOSED_LOOP_RESULT_TIMEOUT_SECONDS`, 주기는 `BACKEND_CLOSED_LOOP_POLL_INTERVAL_SECONDS`로 설정한다. 일시적인 Provider·전송 서비스 `503`은 현재 Proposal 상태를 유지하고 다음 주기에 다시 시도한다.
 
-### 3.6 HazardEvent
+### 3.6 Observation 등록과 융합
+
+`POST /observations`는 등록된 Sensor가 만든 스키마 v1.1 Observation을 저장하고 위험 관측을
+HazardEvent로 융합한다. 인증 활성화 환경에서는 `SENSOR` 또는 `CV` 역할만 호출할 수 있다.
+서버는 수신 시각을 `ingested_at`에 기록하며, 시간대가 없거나 미래인 `timestamp`, 등록되지
+않은 `sensor_id`, 중복 `observation_id`를 거부한다. 원본 목록은
+`GET /api/v1/objects/Observation`과 `WS /ws/state`에서 확인한다.
+
+`WORKER`가 `KEEP_OUT` Zone 안에서 관측되면 한 CCTV의 결과만으로도 즉시 `CRITICAL`
+`WORKER_INTRUSION`을 연다. 다른 카메라 결과 부재를 작업자 없음으로 해석하지 않으며 응답의
+`missing_sensor_ids`에 아직 같은 이벤트를 확인하지 않은 커버 센서를 표시한다. 응답의
+`fusion_status`는 `OPENED`, `MERGED`, `NO_HAZARD`, `UNMAPPED` 중 하나다. `IMAGE_ONLY`처럼
+Zone을 결정할 수 없는 관측도 원본은 저장하지만 공간 HazardEvent는 만들지 않는다.
+
+병합 수치는 스키마 v1.1 6장을 따른다. 발생 시각 차가 1.0초 이내이고 두 관측이 모두
+`position_source=WORLD`이면 3차원 거리 1.5m 이내일 때 같은 이벤트로 본다. 그 외 위치
+소스는 같은 Zone으로 매핑된 경우 병합한다. `source_observation_ids`에는 실제 저장 ID를 모두
+남기고 `confidence`는 최댓값, `last_observed_at`은 최신 발생 시각으로 갱신한다. 새 위험
+관측은 기존 CV clearance보다 우선하므로 `ACKNOWLEDGED` 이벤트를 `OPEN`으로 되돌리고 이전
+clearance를 폐기한다.
+
+### 3.7 HazardEvent
 
 `GET /hazards`는 저장된 HazardEvent를 등록 순서로 반환한다. `status`, `severity`, `robot_id`를 단독 또는 함께 필터링할 수 있다. `robot_id`는 `related_robot_ids`에 해당 ID가 포함된 이벤트만 반환한다. 필터와 일치하는 이벤트가 없으면 빈 배열을 반환한다.
 
@@ -438,7 +461,7 @@ Closed-Loop Worker가 활성화된 경우 `UNSUPPORTED`는 성공한 직전 단�
 정지 상태는 Redis에 저장되어 Backend 재시작 시 latched 토픽에 다시 발행된다. CTL 발행이
 실패하면 저장된 안전 상태는 유지하고 `503`을 반환한다.
 
-### 3.7 SafetyRule과 ExecutionLog
+### 3.8 SafetyRule과 ExecutionLog
 
 `GET /safety-rules`는 현재 기본 규칙 두 개를 반환한다.
 
@@ -451,7 +474,7 @@ SafetyRule은 선택적인 `parameters`, `on_violation=REJECT|ESTOP`을 지원�
 
 v1.1 객체의 Pydantic 모델 계약에는 다음 선택 필드를 반영한다: Sensor의 `covered_zone_ids`, `last_frame_at`, `calibrated`; Observation의 `ingested_at`, `bbox`, `position_source`; Worker의 `source_sensor_ids`.
 
-### 3.8 관측 기반 안전 검사
+### 3.9 관측 기반 안전 검사
 
 서버 시작 시 `BACKEND_PERCEPTION_SAFETY_ENABLED=1`을 설정하면 관측 공백과 작업자 안전거리 검사를 적용한다. 기본값은 비활성화다. 활성화 시 목적지 Zone, 최신 센서 프레임, Worker 스냅샷 및 검증 가능한 이동 경로가 필요하다. `STOP`은 두 관측 규칙의 검사 대상에서 제외한다.
 
@@ -461,7 +484,7 @@ v1.1 객체의 Pydantic 모델 계약에는 다음 선택 필드를 반영한다
 - Worker 스냅샷과 개별 Worker 위치는 현재 ONT MVP의 2초 최신성 정책을 적용한다. 안전거리 검사는 MOBILE 로봇의 XY 경로와 동일 좌표계의 작업자 위치를 비교한다.
 - 안전거리 위반의 백엔드 판정과 상태를 로그에 기록한다. 물리 E-Stop 신호 발행과 실행 중 연속 감시는 CTL 연동 범위다.
 
-### 3.9 사전 시뮬레이션(`COLLISION`)
+### 3.10 사전 시뮬레이션(`COLLISION`)
 
 서버 시작 시 `BACKEND_TWIN_SIMULATION_ENABLED=1`을 설정하면 스키마 v1.1 5장 9번 규칙(`rule-collision`)을 적용한다. 기본값은 비활성화다. 이미 규칙이 있는 저장소에도 빠진 기본 규칙은 추가하며 기존 규칙은 덮어쓰지 않는다. 호출 주소는 `BACKEND_TWIN_SIMULATE_URL`(기본 `http://127.0.0.1:8100/twin/simulate`)이며 요청·응답은 [제어 계약 v0.2](backend-ctl-contract-v0.1.md) 13장을 따른다.
 
@@ -502,7 +525,7 @@ Closed-Loop Worker는 활성화 시 위 단계를 `생성 → 평가 → 실행 
 |---|---|---|
 | API prefix | `/api/v1` | 통합 객체 조회에 적용, 나머지 경로는 prefix 없음 |
 | Proposal 제출·평가 | 한 경계에서 판정 결과 반환 | 등록, 평가, 실행 API 분리 |
-| 객체 조회 | `GET /api/v1/objects/{type}` | 저장 계층이 있는 10개 객체 타입의 통합 조회 구현 |
+| 객체 조회 | `GET /api/v1/objects/{type}` | 저장 계층이 있는 11개 객체 타입의 통합 조회 구현 |
 | ResumeTask | 관리자 승인 2단계 복귀 | CV 안전 해제 근거, 운영자 Hazard 해제, `RESUME` Proposal 평가·실행으로 구현 |
 | 인증·권한 | CRITICAL 해제와 Resume는 관리자 전용 | 선택형 역할별 API 토큰 인증 구현. CV 안전 해제는 `SENSOR|CV`, CRITICAL 해제와 Resume는 `OPERATOR|ADMIN`으로 분리 |
 | 규칙 SR-01~06 | 속도·구역·거리·위험·상태·센서 공백 | SR-01 기본 0.4m/s·Robot·Zone 상한, 로봇 상태·adapter·관련 CRITICAL 위험 구현. KEEP_OUT 경로 검사를 구현하고 거리·센서 공백은 관측 안전 검사 활성화 시 적용 |
@@ -511,9 +534,9 @@ Closed-Loop Worker는 활성화 시 위 단계를 `생성 → 평가 → 실행 
 | 상태 구독 | WebSocket `/ws/state` | 전체 상태 스냅샷 구독과 15초 heartbeat 구현, delta 복구는 미구현 |
 | 영속 저장 | Redis 또는 ROS 2 상태 연동 | 인메모리 기본, Redis 스냅샷·분산 잠금 선택 가능 |
 | 판정 시간 | `evaluated_in_ms` 기록 | 평가·실행 직전 재평가 로그에 구현 |
-| Observation 등록 | CV가 Observation을 제출하고 ONT가 병합해 HazardEvent 생성 | 미구현. CV가 `PUT /sensors/{sensor_id}`, `PUT /workers/snapshot`, `POST /hazards`로 직접 갱신 |
-| HazardEvent 즉시 정지 | `CRITICAL` 등록 시 실행 중 로봇 `TriggerEStop` | 관련 실행 중 로봇에 latched E-Stop 발행, CTL 이벤트로 Robot ESTOP·Task/Proposal HELD 반영(3.6절) |
-| 사전 시뮬레이션(`COLLISION`) | 규칙 통과 후보를 MuJoCo ② 서비스로 검증, 시간 초과·미가동 시 거부 | `BACKEND_TWIN_SIMULATION_ENABLED=1`일 때 `MOVE_TO` 호출·Fail-Closed·`snapshot_id` 재검증 구현(3.9절). 기본 비활성화, 시간 제한은 #50 확정 전 잠정값, `MANIPULATE`는 계약 확정 전까지 차단 |
+| Observation 등록 | CV가 Observation을 제출하고 ONT가 병합해 HazardEvent 생성 | 저장·조회, Sensor 검증, Zone 매핑, 1.0초·1.5m 병합, OR/Fail-Closed `WORKER_INTRUSION` 생성 구현. 기존 CV 직접 Hazard 등록도 호환 유지 |
+| HazardEvent 즉시 정지 | `CRITICAL` 등록 시 실행 중 로봇 `TriggerEStop` | 관련 실행 중 로봇에 latched E-Stop 발행, CTL 이벤트로 Robot ESTOP·Task/Proposal HELD 반영(3.7절) |
+| 사전 시뮬레이션(`COLLISION`) | 규칙 통과 후보를 MuJoCo ② 서비스로 검증, 시간 초과·미가동 시 거부 | `BACKEND_TWIN_SIMULATION_ENABLED=1`일 때 `MOVE_TO` 호출·Fail-Closed·`snapshot_id` 재검증 구현(3.10절). 기본 비활성화, 시간 제한은 #50 확정 전 잠정값, `MANIPULATE`는 계약 확정 전까지 차단 |
 | 토크·관절 속도 검사 | 스키마 미결 | 미구현 |
 | 스키마 v1.1 선택 필드 | 모델에서 선택적으로 허용 | Robot, Sensor, Observation, Worker, Zone, SafetyRule, HazardEvent, ExecutionLog에 반영 |
 
@@ -527,4 +550,4 @@ python3 -m unittest discover -s tests -v
 python3 -m compileall -q app tests
 ```
 
-OpenAPI 경로 수는 25개, operation 수는 31개여야 한다. 코드 변경으로 이 명세와 OpenAPI가 달라지면 같은 PR에서 문서를 함께 수정한다.
+OpenAPI 경로 수는 29개, operation 수는 36개여야 한다. 코드 변경으로 이 명세와 OpenAPI가 달라지면 같은 PR에서 문서를 함께 수정한다.

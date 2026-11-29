@@ -374,6 +374,9 @@ Worker가 비활성화된 수동 API 모드의 기존 전이는 유지됩니다.
 - `GET /physical-objects`
 - `POST /zones`
 - `GET /zones`
+- `PUT /sensors/{sensor_id}`
+- `POST /observations`
+- `GET /api/v1/objects/Observation`
 - `GET /task-orders`
 - `POST /task-orders/preview`
 - `POST /task-orders/preview/batch`
@@ -388,6 +391,8 @@ Worker가 비활성화된 수동 API 모드의 기존 전이는 유지됩니다.
 - `GET /action-proposals/{proposal_id}/ack`
 - `POST /action-proposals/{proposal_id}/result`
 - `POST /hazards`
+- `GET /hazards`
+- `POST /hazards/{hazard_id}/clearance`
 - `POST /hazards/{hazard_id}/resolve`
 - `GET /safety-rules`
 - `GET /execution-logs`
