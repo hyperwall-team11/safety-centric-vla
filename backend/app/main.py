@@ -88,6 +88,7 @@ from .models import (
     utc_now,
 )
 from .openvla_adapter import convert_openvla_action_7d
+from .observation_fusion import FusionStatus, fuse_observation
 from .planner_factory import action_planner_from_environment
 from .safety import (
     SENSOR_FRAME_TIMEOUT,
@@ -1367,6 +1368,77 @@ def update_sensor(sensor_id: str, sensor: Sensor) -> Sensor:
 class WorkerSnapshot(BaseModel):
     observed_at: AwareDatetime
     workers: list[Worker]
+
+
+class ObservationIngestResponse(BaseModel):
+    observation: Observation
+    fusion_status: FusionStatus
+    hazard_event: HazardEvent | None
+    missing_sensor_ids: list[str]
+
+
+@app.post(
+    "/observations",
+    response_model=ObservationIngestResponse,
+    status_code=status.HTTP_201_CREATED,
+)
+def create_observation(
+    observation: Observation,
+    http_request: Request,
+) -> ObservationIngestResponse:
+    require_api_role(http_request, SENSOR_ROLES)
+    ingested_at = utc_now()
+    if observation.timestamp.tzinfo is None or observation.timestamp.utcoffset() is None:
+        raise HTTPException(
+            status_code=422,
+            detail="Observation timestamp에는 시간대가 필요합니다.",
+        )
+    if observation.timestamp > ingested_at:
+        raise HTTPException(
+            status_code=422,
+            detail="미래 시각의 Observation입니다.",
+        )
+
+    with store.lock:
+        sensor = store.sensors.get(observation.sensor_id)
+        if sensor is None:
+            raise HTTPException(
+                status_code=422,
+                detail=f"등록되지 않은 sensor_id: {observation.sensor_id}",
+            )
+        if observation.observation_id in store.observations:
+            raise HTTPException(
+                status_code=409,
+                detail="이미 등록된 observation_id입니다.",
+            )
+        stored = observation.model_copy(update={"ingested_at": ingested_at})
+        store.observations[stored.observation_id] = stored
+        fusion = fuse_observation(
+            stored,
+            sensor,
+            sensors=store.sensors.values(),
+            zones=store.zones.values(),
+            observations=store.observations,
+            hazards=store.hazards,
+        )
+        stop_robot_ids: list[str] = []
+        if fusion.hazard is not None:
+            # 새 위험 관측은 이전 clearance보다 우선하며 ACKNOWLEDGED를 다시 OPEN으로 연다.
+            store.hazard_clearances.pop(fusion.hazard.hazard_id, None)
+            stop_robot_ids = robots_to_stop(fusion.hazard)
+            if stop_robot_ids:
+                store.estop_hazard_ids.add(fusion.hazard.hazard_id)
+
+    if stop_robot_ids:
+        sync_estop(
+            f"{fusion.hazard.hazard_id} → {', '.join(stop_robot_ids)}"
+        )
+    return ObservationIngestResponse(
+        observation=stored,
+        fusion_status=fusion.status,
+        hazard_event=fusion.hazard,
+        missing_sensor_ids=list(fusion.missing_sensor_ids),
+    )
 
 
 @app.get(
