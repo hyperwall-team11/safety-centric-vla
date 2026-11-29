@@ -213,6 +213,39 @@ def test_world_detections_outside_distance_create_separate_hazards() -> None:
     assert len(hazards) == 2
 
 
+def test_detections_outside_time_window_create_separate_hazards() -> None:
+    keep_out = zone("keep-out", "KEEP_OUT", [[0, 0], [3, 0], [3, 3], [0, 3]])
+    camera = sensor(covered_zone_ids=["keep-out"])
+    first = observation()
+    late = observation(
+        observation_id="obs-late",
+        timestamp=NOW + timedelta(seconds=1, microseconds=1),
+    )
+    observations = {first.observation_id: first}
+    hazards = {}
+    fuse_observation(
+        first,
+        camera,
+        sensors=[camera],
+        zones=[keep_out],
+        observations=observations,
+        hazards=hazards,
+    )
+    observations[late.observation_id] = late
+
+    result = fuse_observation(
+        late,
+        camera,
+        sensors=[camera],
+        zones=[keep_out],
+        observations=observations,
+        hazards=hazards,
+    )
+
+    assert result.status == FusionStatus.OPENED
+    assert len(hazards) == 2
+
+
 def test_worker_in_work_zone_does_not_create_intrusion_hazard() -> None:
     work = zone("work", "WORK", [[0, 0], [2, 0], [2, 2], [0, 2]])
     camera = sensor(covered_zone_ids=["work"])

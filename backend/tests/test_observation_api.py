@@ -5,6 +5,7 @@ from fastapi.testclient import TestClient
 
 from app.auth import TokenAuthenticator, token_sha256
 from app.main import app, seed_rules
+from app.models import HazardClearanceEvidence, HazardStatus, utc_now
 from app.store import store
 
 
@@ -149,6 +150,54 @@ class TestObservationApi:
         assert future.status_code == 422
         assert created.status_code == 201
         assert duplicate.status_code == 409
+
+    def test_image_only_observation_is_stored_without_spatial_hazard(self) -> None:
+        payload = observation_payload("obs-image", "cctv-01")
+        payload["position_source"] = "IMAGE_ONLY"
+
+        response = self.client.post("/observations", json=payload)
+
+        assert response.status_code == 201, response.text
+        assert response.json()["fusion_status"] == "UNMAPPED"
+        assert response.json()["hazard_event"] is None
+        assert "obs-image" in store.observations
+        assert store.hazards == {}
+
+    def test_new_detection_reopens_acknowledged_hazard_and_drops_clearance(self) -> None:
+        observed_at = datetime.now(timezone.utc) - timedelta(seconds=1)
+        first = self.client.post(
+            "/observations",
+            json=observation_payload(
+                "obs-before-clearance",
+                "cctv-01",
+                timestamp=observed_at,
+            ),
+        )
+        assert first.status_code == 201, first.text
+        hazard_id = first.json()["hazard_event"]["hazard_id"]
+        with store.lock:
+            store.hazards[hazard_id].status = HazardStatus.ACKNOWLEDGED
+            store.hazard_clearances[hazard_id] = HazardClearanceEvidence(
+                hazard_id=hazard_id,
+                observed_at=utc_now(),
+                source_sensor_ids=["cctv-01", "cctv-02"],
+                clear_duration_seconds=2,
+                reported_by="test",
+            )
+
+        reappeared = self.client.post(
+            "/observations",
+            json=observation_payload(
+                "obs-reappeared",
+                "cctv-02",
+                timestamp=observed_at + timedelta(milliseconds=500),
+            ),
+        )
+
+        assert reappeared.status_code == 201, reappeared.text
+        assert reappeared.json()["fusion_status"] == "MERGED"
+        assert reappeared.json()["hazard_event"]["status"] == "OPEN"
+        assert hazard_id not in store.hazard_clearances
 
     def test_only_sensor_or_cv_role_can_submit_observation(self) -> None:
         tokens = {
