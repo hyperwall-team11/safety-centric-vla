@@ -59,6 +59,7 @@ from .models import (
     HazardStatus,
     HazardType,
     NaturalLanguageTaskRequest,
+    Observation,
     OpenVlaActionSubmission,
     OperatorEstopRequest,
     PhysicalObject,
@@ -238,6 +239,7 @@ def apply_successful_action_state(
 class OntologyObjectType(str, Enum):
     ROBOT = "Robot"
     SENSOR = "Sensor"
+    OBSERVATION = "Observation"
     WORKER = "Worker"
     PHYSICAL_OBJECT = "PhysicalObject"
     ZONE = "Zone"
@@ -251,6 +253,7 @@ class OntologyObjectType(str, Enum):
 OntologyObject = (
     Robot
     | Sensor
+    | Observation
     | Worker
     | PhysicalObject
     | Zone
@@ -263,6 +266,7 @@ OntologyObject = (
 OBJECT_STORE_ATTRIBUTES = {
     OntologyObjectType.ROBOT: "robots",
     OntologyObjectType.SENSOR: "sensors",
+    OntologyObjectType.OBSERVATION: "observations",
     OntologyObjectType.WORKER: "workers",
     OntologyObjectType.PHYSICAL_OBJECT: "objects",
     OntologyObjectType.ZONE: "zones",
@@ -369,6 +373,7 @@ class StateSnapshot(BaseModel):
     workers_observed_at: AwareDatetime | None
     robots: list[Robot]
     sensors: list[Sensor]
+    observations: list[Observation]
     workers: list[Worker] | None
     physical_objects: list[PhysicalObject]
     zones: list[Zone]
@@ -388,6 +393,7 @@ def make_state_snapshot() -> dict:
             "workers_observed_at": store.workers_observed_at,
             "robots": list(store.robots.values()),
             "sensors": list(store.sensors.values()),
+            "observations": list(store.observations.values()),
             "workers": None if store.workers is None else list(store.workers),
             "physical_objects": list(store.objects.values()),
             "zones": list(store.zones.values()),

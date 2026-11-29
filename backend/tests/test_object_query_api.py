@@ -4,7 +4,7 @@ import unittest
 from fastapi.testclient import TestClient
 
 from app.main import OntologyObjectType, app, seed_rules
-from app.models import Decision, ExecutionLog
+from app.models import Decision, ExecutionLog, Observation, Vector3
 from app.store import store
 
 
@@ -78,6 +78,19 @@ class ObjectQueryApiTest(unittest.TestCase):
         )
         self.assertEqual(sensor.status_code, 200, sensor.text)
 
+        with store.lock:
+            store.observations["observation-01"] = Observation(
+                observation_id="observation-01",
+                sensor_id="sensor-01",
+                timestamp=datetime.fromisoformat(now),
+                detected_type="WORKER",
+                position=Vector3(x=0.5, y=0.5, z=0),
+                frame_id="map",
+                confidence=0.99,
+                track_id="worker-01",
+                position_source="WORLD",
+            )
+
         workers = self.client.put(
             "/workers/snapshot",
             json={
@@ -142,6 +155,7 @@ class ObjectQueryApiTest(unittest.TestCase):
         expected_identifiers = {
             "Robot": ("robot_id", "robot-01"),
             "Sensor": ("sensor_id", "sensor-01"),
+            "Observation": ("observation_id", "observation-01"),
             "Worker": ("worker_id", "worker-01"),
             "Zone": ("zone_id", "A구역"),
             "PhysicalObject": ("object_id", "box-01"),
@@ -232,7 +246,7 @@ class ObjectQueryApiTest(unittest.TestCase):
                 self.assertEqual(response.status_code, 422, response.text)
 
     def test_unknown_or_wrong_case_type_is_rejected(self) -> None:
-        for object_type in ("Observation", "robot", "Unknown"):
+        for object_type in ("observation", "robot", "Unknown"):
             with self.subTest(object_type=object_type):
                 response = self.client.get(f"/api/v1/objects/{object_type}")
                 self.assertEqual(response.status_code, 422, response.text)
