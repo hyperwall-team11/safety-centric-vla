@@ -12,7 +12,7 @@ from fastapi.testclient import TestClient
 import app.main as main_module
 from datetime import datetime, timedelta, timezone
 
-from app.models import AdapterAckRecord, MotionLimits, Pose, Robot, Vector3
+from app.models import AdapterAckRecord, MotionLimits, Observation, Pose, Robot, Vector3
 from app.store import RedisStore, StoreUnavailableError
 
 
@@ -193,6 +193,34 @@ class RedisStoreTest(unittest.TestCase):
         restarted = RedisStore("redis://unused", client=client)
 
         self.assertEqual(restarted.twin_simulation_passes, {"proposal-1": "snap-1"})
+
+    def test_restores_observations_after_restart(self) -> None:
+        client = FakeRedis()
+        first = RedisStore("redis://unused", client=client)
+        observed_at = datetime(2026, 11, 29, 9, 0, tzinfo=timezone.utc)
+        with first.lock:
+            first.observations["obs-01"] = Observation(
+                observation_id="obs-01",
+                sensor_id="cctv-01",
+                timestamp=observed_at,
+                detected_type="WORKER",
+                position=Vector3(x=1, y=2, z=0),
+                frame_id="world",
+                confidence=0.95,
+                track_id="worker-01",
+                position_source="WORLD",
+            )
+
+        restarted = RedisStore("redis://unused", client=client)
+
+        self.assertEqual(
+            restarted.observations["obs-01"].timestamp,
+            observed_at,
+        )
+        self.assertEqual(
+            restarted.observations["obs-01"].position_source,
+            "WORLD",
+        )
 
     def test_reloads_latest_snapshot_before_each_outer_transaction(self) -> None:
         client = FakeRedis()
