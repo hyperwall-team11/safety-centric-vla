@@ -68,7 +68,7 @@ class HazardRecoveryFlowTest(unittest.TestCase):
                 "pose": ROBOT["pose"],
                 "status": "ONLINE",
                 "mounted_robot_id": None,
-                "covered_zone_ids": ["B구역"],
+                "covered_zone_ids": ["A구역", "B구역"],
                 "last_frame_at": observed_at.isoformat(),
                 "calibrated": True,
             },
@@ -182,6 +182,9 @@ class HazardRecoveryFlowTest(unittest.TestCase):
         self.assertEqual(resume.json()["action_type"], "RESUME")
         self.assertEqual(resume.json()["parameters"]["priority"], "SAFETY")
         proposal_id = resume.json()["proposal_id"]
+        store.zones["A구역"].minimum_safety_distance = 0.8
+        store.rules["rule-observation-gap"].enabled = True
+        store.rules["rule-safety-distance"].enabled = True
         evaluated = self.client.post(f"/action-proposals/{proposal_id}/evaluate")
         self.assertEqual(evaluated.json()["status"], "APPROVED", evaluated.text)
         executed = self.client.post(f"/action-proposals/{proposal_id}/execute")
