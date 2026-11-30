@@ -4,6 +4,7 @@ from datetime import datetime, timedelta, timezone
 from unittest.mock import patch
 
 from fastapi.testclient import TestClient
+from starlette.websockets import WebSocketDisconnect
 
 from app import main
 from app.main import app, apply_ctl_safety_event, seed_rules
@@ -39,6 +40,8 @@ class StateWebSocketTest(unittest.TestCase):
 
         self.assertEqual(snapshot["type"], "STATE_SNAPSHOT")
         self.assertIsInstance(snapshot["revision"], int)
+        self.assertEqual(snapshot["recovery_mode"], "INITIAL")
+        self.assertIsNone(snapshot["resume_from_revision"])
         self.assertIsNotNone(snapshot["observed_at"])
         self.assertIsNone(snapshot["workers_observed_at"])
         self.assertIsNone(snapshot["workers"])
@@ -60,6 +63,7 @@ class StateWebSocketTest(unittest.TestCase):
             updated = websocket.receive_json()
 
         self.assertGreater(updated["revision"], initial["revision"])
+        self.assertEqual(updated["recovery_mode"], "LIVE")
         self.assertEqual(
             [robot["robot_id"] for robot in updated["robots"]],
             ["robot-ws-01"],
@@ -175,6 +179,52 @@ class StateWebSocketTest(unittest.TestCase):
         self.assertEqual(hazard_result["response"].status_code, 201)
         self.assertEqual(store.robots["robot-ws-01"].status, "ESTOP")
         self.assertEqual(initial["type"], "STATE_SNAPSHOT")
+
+    def test_reconnect_with_current_revision_is_marked_resumed(self) -> None:
+        current_revision = main.state_broadcaster.revision
+
+        with self.client.websocket_connect(
+            f"/ws/state?since_revision={current_revision}"
+        ) as websocket:
+            snapshot = websocket.receive_json()
+
+        self.assertEqual(snapshot["revision"], current_revision)
+        self.assertEqual(snapshot["recovery_mode"], "RESUMED")
+        self.assertEqual(snapshot["resume_from_revision"], current_revision)
+
+    def test_revision_gap_or_server_restart_requires_full_resync(self) -> None:
+        current_revision = main.state_broadcaster.publish()
+        cases = (current_revision - 1, current_revision + 100)
+
+        for since_revision in cases:
+            with self.subTest(since_revision=since_revision):
+                with self.client.websocket_connect(
+                    f"/ws/state?since_revision={since_revision}"
+                ) as websocket:
+                    snapshot = websocket.receive_json()
+                self.assertEqual(snapshot["revision"], current_revision)
+                self.assertEqual(snapshot["recovery_mode"], "FULL_RESYNC")
+                self.assertEqual(snapshot["resume_from_revision"], since_revision)
+
+    def test_invalid_since_revision_closes_with_protocol_error(self) -> None:
+        for raw_value in ("not-an-int", "-1"):
+            with self.subTest(raw_value=raw_value):
+                with self.assertRaises(WebSocketDisconnect) as caught:
+                    with self.client.websocket_connect(
+                        f"/ws/state?since_revision={raw_value}"
+                    ):
+                        pass
+                self.assertEqual(caught.exception.code, 4400)
+
+    def test_idle_connection_receives_heartbeat_mode_without_revision_change(self) -> None:
+        with patch.object(main, "STATE_HEARTBEAT_SECONDS", 0.01):
+            with self.client.websocket_connect("/ws/state") as websocket:
+                initial = websocket.receive_json()
+                heartbeat = websocket.receive_json()
+
+        self.assertEqual(heartbeat["recovery_mode"], "HEARTBEAT")
+        self.assertEqual(heartbeat["revision"], initial["revision"])
+        self.assertIsNone(heartbeat["resume_from_revision"])
 
 
 if __name__ == "__main__":
