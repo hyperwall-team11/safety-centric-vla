@@ -21,6 +21,12 @@ class FakeBackendClient:
         self.calls: list[tuple[str, dict]] = []
         self.hazard_posted = False
 
+    def put(self, path, body):
+        self.calls.append((path, body))
+        if path == "/sensors/e2e-cctv":
+            return body
+        raise AssertionError(f"unexpected path: {path}")
+
     def post(self, path, body, headers=None):
         self.calls.append((path, body))
         if path == "/robots":
@@ -35,9 +41,12 @@ class FakeBackendClient:
             return {"status": "APPROVED"}
         if path.endswith("/execute"):
             return {"status": "EXECUTING"}
-        if path == "/hazards":
+        if path == "/observations":
             self.hazard_posted = True
-            return {"hazard_id": "hazard-e2e"}
+            return {
+                "fusion_status": "OPENED",
+                "hazard_event": {"hazard_id": "hazard-e2e"},
+            }
         raise AssertionError(f"unexpected path: {path}")
 
     def get(self, path):
@@ -115,7 +124,7 @@ class FakeRecoveryClient:
 
 
 class HazardEStopE2EScriptTest(unittest.TestCase):
-    def test_scenario_registers_critical_hazard_and_waits_for_held_state(self):
+    def test_scenario_registers_observation_and_waits_for_held_state(self):
         client = FakeBackendClient()
 
         report = run_hazard_scenario(
@@ -130,11 +139,19 @@ class HazardEStopE2EScriptTest(unittest.TestCase):
             sleep_fn=lambda _seconds: None,
         )
 
-        hazard = next(body for path, body in client.calls if path == "/hazards")
+        observation = next(
+            body for path, body in client.calls if path == "/observations"
+        )
+        sensor = next(
+            body for path, body in client.calls if path == "/sensors/e2e-cctv"
+        )
         robot = next(body for path, body in client.calls if path == "/robots")
-        self.assertEqual(hazard["severity"], "CRITICAL")
-        self.assertEqual(hazard["related_robot_ids"], ["robot-01"])
+        self.assertEqual(observation["detected_type"], "WORKER")
+        self.assertEqual(observation["position_source"], "WORLD")
+        self.assertEqual(sensor["covered_zone_ids"], ["e2e-hazard-zone"])
         self.assertEqual(robot["control_adapter"], "tiago-adapter")
+        self.assertEqual(report["fusion_status"], "OPENED")
+        self.assertTrue(report["observation_id"].startswith("hazard-e2e@"))
         self.assertEqual(report["robot_status"], "ESTOP")
         self.assertEqual(report["task_status"], "HELD")
         self.assertEqual(report["proposal_status"], "HELD")
@@ -150,7 +167,7 @@ class HazardEStopE2EScriptTest(unittest.TestCase):
             )
         self.assertEqual(code, 0)
 
-    def test_scenario_rejects_hazard_after_motion_already_completed(self):
+    def test_scenario_rejects_observation_after_motion_already_completed(self):
         client = FakeBackendClient()
         original_get = client.get
 
