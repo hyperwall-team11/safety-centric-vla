@@ -12,7 +12,15 @@ from fastapi.testclient import TestClient
 import app.main as main_module
 from datetime import datetime, timedelta, timezone
 
-from app.models import AdapterAckRecord, MotionLimits, Observation, Pose, Robot, Vector3
+from app.models import (
+    AdapterAckRecord,
+    AdapterResultReport,
+    MotionLimits,
+    Observation,
+    Pose,
+    Robot,
+    Vector3,
+)
 from app.store import RedisStore, StoreUnavailableError
 
 
@@ -183,6 +191,27 @@ class RedisStoreTest(unittest.TestCase):
 
         self.assertEqual(restarted.task_received_at["task-1"], received_at)
         self.assertEqual(restarted.proposal_acks["proposal-1"].robot_id, "robot-01")
+
+    def test_restores_pending_ctl_result_after_restart(self) -> None:
+        client = FakeRedis()
+        first = RedisStore("redis://unused", client=client)
+        with first.lock:
+            first.pending_ctl_results["proposal-1"] = AdapterResultReport(
+                status="FAILED",
+                reason_code="TIMEOUT",
+                detail="Backend 연결 실패",
+            )
+
+        restarted = RedisStore("redis://unused", client=client)
+
+        self.assertEqual(
+            restarted.pending_ctl_results["proposal-1"].model_dump(exclude_none=True),
+            {
+                "status": "FAILED",
+                "reason_code": "TIMEOUT",
+                "detail": "Backend 연결 실패",
+            },
+        )
 
     def test_restores_twin_simulation_passes_after_restart(self) -> None:
         client = FakeRedis()
