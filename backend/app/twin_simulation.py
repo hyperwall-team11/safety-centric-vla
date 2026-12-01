@@ -156,11 +156,15 @@ def estimate_worker_velocities(
     current: list[Worker],
     observed_at: datetime,
 ) -> dict[str, list[float]]:
-    by_id = {worker.worker_id: worker for worker in previous or []}
+    previous = previous or []
+    by_id = {worker.worker_id: worker for worker in previous}
     velocities = {}
     for worker in current:
         old = by_id.get(worker.worker_id)
         if old is None or old.pose.frame_id != worker.pose.frame_id or worker.pose.frame_id != "world":
+            continue
+        # CV의 worker_id는 관측 묶음 순서로 붙는다. 가설이 여럿이면 외삽을 피한다.
+        if set(old.source_sensor_ids) != set(worker.source_sensor_ids):
             continue
         if old.last_seen_at.utcoffset() is None or worker.last_seen_at.utcoffset() is None:
             continue
@@ -171,6 +175,15 @@ def estimate_worker_velocities(
             continue
         x, y, _ = _xyz(worker.pose)
         old_x, old_y, _ = _xyz(old.pose)
+        radius = WORKER_VELOCITY_MAX_SPEED_MPS * WORKER_VELOCITY_MAX_INTERVAL_S
+        if any(
+            candidate.worker_id != worker.worker_id
+            and candidate.pose.frame_id == "world"
+            and math.dist(_xyz(candidate.pose)[:2], center) <= radius
+            for candidates, center in ((previous, (x, y)), (current, (old_x, old_y)))
+            for candidate in candidates
+        ):
+            continue
         vx, vy = (x - old_x) / dt, (y - old_y) / dt
         if math.hypot(vx, vy) <= WORKER_VELOCITY_MAX_SPEED_MPS:
             velocities[worker.worker_id] = [vx, vy, 0.0]

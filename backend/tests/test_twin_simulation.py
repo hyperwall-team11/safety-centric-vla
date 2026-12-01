@@ -190,6 +190,18 @@ def test_worker_velocity_uses_recent_matching_cctv_observations(
     assert item.get("velocity") == expected
 
 
+def test_nearby_worker_with_other_id_suppresses_ambiguous_prediction(client, sim):
+    observed_at = datetime.now(timezone.utc) - timedelta(milliseconds=50)
+    previous_at = observed_at - timedelta(seconds=0.5)
+    for at, x in ((previous_at, 3.0), (observed_at, 3.25)):
+        put_workers(client, [
+            dict(worker(x=x), last_seen_at=at.isoformat()),
+            dict(worker(x=3.5), worker_id="worker-02", last_seen_at=at.isoformat()),
+        ], observed_at=at)
+    assert evaluate(client, propose(client))[0] == "APPROVED"
+    assert all("velocity" not in item for item in sim.payloads[0]["state"]["workers"]["items"])
+
+
 def test_pass_approves_and_sends_contract_request(client, sim):
     proposal_id = propose(client)
     status, log = evaluate(client, proposal_id)
