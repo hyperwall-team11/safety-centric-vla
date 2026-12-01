@@ -262,7 +262,12 @@ def evaluate_proposal(
     )
     estop_requested = False
     target = proposal.parameters.get("target_pose") or {}
-    target_zone = destination_zone if target.get("zone_id") == destination_zone_id else None
+    # RESUME has no movement target. The held task supplies the coverage and distance policy.
+    target_zone = (
+        destination_zone
+        if proposal.action_type == ActionType.RESUME or target.get("zone_id") == destination_zone_id
+        else None
+    )
     for rule in rules:
         if not rule.enabled:
             continue
@@ -486,8 +491,7 @@ def evaluate_safety_distance(
             None,
         )
 
-    # 현재 MVP에서는 모바일 로봇 이동만 지원
-    if proposal.action_type != "MOVE_TO":
+    if proposal.action_type not in (ActionType.MOVE_TO, ActionType.RESUME):
         return reject("지원하지 않는 행동 유형")
 
     if robot.robot_type != "MOBILE":
@@ -530,12 +534,18 @@ def evaluate_safety_distance(
     # 로봇 현재 위치부터 예상 경로를 검사
     start = _xy(robot.pose.position)
 
-    if start is None or not proposal.trajectory:
+    if start is None:
         return reject("로봇 위치 또는 예상 경로 누락")
 
-    path = [start]
+    if proposal.action_type == ActionType.RESUME:
+        # RESUME only restores readiness. Check distance at the stopped position.
+        path = [start, start]
+    elif proposal.trajectory:
+        path = [start]
+    else:
+        return reject("로봇 위치 또는 예상 경로 누락")
 
-    for waypoint in proposal.trajectory:
+    for waypoint in proposal.trajectory or []:
         if not isinstance(waypoint, dict):
             return reject("예상 경로 형식 오류")
         if waypoint.get("frame_id", proposal.frame_id) != proposal.frame_id:

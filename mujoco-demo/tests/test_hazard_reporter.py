@@ -77,6 +77,7 @@ class HazardReporterTests(unittest.TestCase):
         self.assertIsNone(tracker.update("cctv_1", False, 1.0))  # 2초가 지나지 않음
         self.assertIsNone(tracker.update("cctv_1", True, 1.5))
         self.assertIsNone(tracker.update("cctv_1", False, 3.6))  # 1.5초 이후 2초 넘게 비어 진입 종료
+        tracker.mark_clearance_reported()
         tracker.update("cctv_1", True, 4.0)
         second = tracker.update("cctv_1", True, 4.1)
         self.assertNotEqual(first["hazard_id"], second["hazard_id"])
@@ -98,6 +99,24 @@ class HazardReporterTests(unittest.TestCase):
         self.assertEqual(clearance["observed_at"], observed_at.isoformat())
         tracker.mark_clearance_reported()
         self.assertIsNone(tracker.clearance())
+
+    def test_pending_clearance_uses_new_clear_frames_and_is_cancelled_on_reentry(self):
+        tracker = IntrusionTracker(["cctv_1"])
+        tracker.update("cctv_1", True, 0.0)
+        hazard = tracker.update("cctv_1", True, 0.1)
+        tracker.mark_reported()
+        first = datetime(2026, 11, 30, 7, 0, 2, tzinfo=timezone.utc)
+        tracker.update("cctv_1", False, 2.2, detected_at=first)
+
+        newer = first.replace(second=3)
+        tracker.update("cctv_1", False, 3.2, detected_at=newer)
+        self.assertEqual(tracker.clearance()["observed_at"], newer.isoformat())
+        self.assertEqual(tracker.clearance()["hazard_id"], hazard["hazard_id"])
+
+        self.assertIsNone(tracker.update("cctv_1", True, 3.3))
+        self.assertIsNone(tracker.clearance())
+        tracker.update("cctv_1", False, 5.4, detected_at=newer.replace(second=5))
+        self.assertEqual(tracker.clearance()["hazard_id"], hazard["hazard_id"])
 
     def test_failed_report_is_retried_with_the_same_hazard_id(self):
         tracker = IntrusionTracker(["cctv_1"])
@@ -143,6 +162,7 @@ class HazardReporterTests(unittest.TestCase):
         tracker.update("cctv_2", False, 5.3)
         self.assertIsNone(tracker.update("cctv_1", False, 7.0))
         tracker.update("cctv_1", False, 7.2)
+        tracker.mark_clearance_reported()
         tracker.update("cctv_1", True, 7.3)
         second = tracker.update("cctv_1", True, 7.4)
         self.assertNotEqual(first["hazard_id"], second["hazard_id"])
