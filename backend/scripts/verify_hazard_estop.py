@@ -135,6 +135,34 @@ def register_hazard_zone(
     )
 
 
+def register_hazard_sensor(
+    client: BackendClient,
+    sensor_id: str,
+    zone_id: str,
+    frame_id: str,
+    observed_at: str,
+) -> None:
+    client.put(
+        f"/sensors/{sensor_id}",
+        {
+            "sensor_id": sensor_id,
+            "sensor_type": "CCTV",
+            "source_uri": "e2e:///cctv",
+            "frame_id": f"{sensor_id}_frame",
+            "pose": {
+                "frame_id": frame_id,
+                "position": {"x": 0, "y": 0, "z": 3},
+                "orientation": {"x": 0, "y": 0, "z": 0, "w": 1},
+            },
+            "status": "ONLINE",
+            "mounted_robot_id": None,
+            "covered_zone_ids": [zone_id],
+            "last_frame_at": observed_at,
+            "calibrated": True,
+        },
+    )
+
+
 def _find(items: list[dict[str, Any]], key: str, value: str) -> dict[str, Any]:
     found = next((item for item in items if item.get(key) == value), None)
     if found is None:
@@ -189,6 +217,7 @@ def run_hazard_scenario(
     sleep_fn: Callable[[float], None] = sleep,
 ) -> dict[str, Any]:
     zone_id = "e2e-hazard-zone"
+    sensor_id = "e2e-cctv"
     register_robot(client, robot_id, frame_id, control_adapter)
     register_hazard_zone(client, zone_id, frame_id)
 
@@ -235,18 +264,29 @@ def run_hazard_scenario(
         )
 
     started_at = clock()
-    hazard = client.post(
-        "/hazards",
+    observed_at = datetime.now(timezone.utc).isoformat()
+    register_hazard_sensor(client, sensor_id, zone_id, frame_id, observed_at)
+    observation_id = f"hazard-e2e@{uuid4()}"
+    observation_result = client.post(
+        "/observations",
         {
-            "hazard_type": "WORKER_INTRUSION",
-            "severity": "CRITICAL",
-            "source_observation_ids": [f"hazard-e2e@{uuid4()}"],
-            "related_robot_ids": [robot_id],
-            "related_worker_ids": [],
-            "zone_id": zone_id,
+            "observation_id": observation_id,
+            "sensor_id": sensor_id,
+            "timestamp": observed_at,
+            "detected_type": "WORKER",
+            "position": {"x": 0, "y": 0, "z": 0},
+            "frame_id": frame_id,
             "confidence": 1.0,
+            "track_id": "e2e-worker",
+            "position_source": "WORLD",
         },
     )
+    hazard = observation_result.get("hazard_event")
+    if not isinstance(hazard, dict):
+        raise RuntimeError(
+            "Observation이 CRITICAL HazardEvent를 생성하지 않았습니다: "
+            f"{observation_result.get('fusion_status')}"
+        )
     estop_event = estop_event_waiter(robot_id, state_timeout_seconds)
     adapter_estop_latency_ms = estop_event.get("latency_ms")
     if not isinstance(adapter_estop_latency_ms, (int, float)):
@@ -265,6 +305,8 @@ def run_hazard_scenario(
         "robot_id": robot_id,
         "task_id": task_id,
         "proposal_id": proposal_id,
+        "observation_id": observation_id,
+        "fusion_status": observation_result.get("fusion_status"),
         "hazard_id": hazard["hazard_id"],
         "ack_ms": ack.get("command_to_ack_ms"),
         "adapter_estop_latency_ms": round(float(adapter_estop_latency_ms), 2),
@@ -383,7 +425,7 @@ def main(
     monitor_factory: Callable[[str, float], RosAdapterEventMonitor] = RosAdapterEventMonitor,
 ) -> int:
     parser = argparse.ArgumentParser(
-        description="실행 중 CRITICAL HazardEvent → E-Stop 상태 왕복 검증"
+        description="실행 중 CCTV Observation → CRITICAL HazardEvent → E-Stop 상태 왕복 검증"
     )
     parser.add_argument("--base-url", default="http://127.0.0.1:8000")
     parser.add_argument("--robot-id", default="robot-01")
@@ -442,7 +484,7 @@ def main(
     if args.json:
         print(json.dumps(report, ensure_ascii=False, indent=2))
     else:
-        print("CRITICAL HazardEvent → E-Stop E2E 통과")
+        print("CCTV Observation → CRITICAL HazardEvent → E-Stop E2E 통과")
         print(
             f"ACK {report['ack_ms']}ms · 어댑터 E-Stop 지연 "
             f"{report['adapter_estop_latency_ms']}ms · 이벤트 관측 "
