@@ -234,3 +234,14 @@ def test_joint_telemetry_recovers_after_invalid_position_count(arm):
     assert joints["positions"] == [0.3, -0.2]
     assert joints["velocities"] == [0.6, -0.35]
     assert joints["efforts"] == [13.0, -4.0]
+
+
+def test_joint_feedback_is_ordered_by_name_and_rejects_nonfinite_values(arm):
+    arm.update_joints([0.2, 0.1], [0.4, 0.3], [float("nan"), 2.0], names=["j2", "j1"])
+    joints = arm.state(T0)["joints"]
+    assert joints["positions"] == [0.1, 0.2]
+    assert joints["velocities"] == [0.3, 0.4]
+    assert joints["efforts"] is None
+
+    arm.update_joints([0.2, 0.1], names=["j1", "j1"])
+    assert arm.q_measured is None

@@ -17,6 +17,8 @@ UNSUPPORTED로 응답한다.
 """
 from __future__ import annotations
 
+import math
+
 from .core import HW_ERROR, INVALID, NO_HEARTBEAT, ROBOT_BUSY, ROBOT_HELD, MockRobotCore
 
 MANIPULATIONS = ("PICK", "PLACE")
@@ -48,16 +50,24 @@ class ArmCore(MockRobotCore):
         self.outbox = [("joints", list(self.q)), ("gripper", False)]
 
     # ---- 피드백 ----
-    def update_joints(self, positions, velocities=None, efforts=None):
-        """브리지 /joint_states 피드백. 속도·토크는 관측 보고용이며(#96) 한계 검사는 #51 결정 후 넣는다."""
-        if len(positions) != len(self.q):
+    def update_joints(self, positions, velocities=None, efforts=None, *, names=None):
+        """관절 이름을 기준으로 피드백을 정렬하고 불완전한 값을 미확인으로 둔다."""
+        expected = self.planner.joint_names
+        if names is None:
+            names = expected
+        if len(names) != len(expected) or set(names) != set(expected):
             self.q_measured = self.dq_measured = self.tau_measured = None
             return
-        self.q_measured = [float(v) for v in positions]
-        n = len(self.q)
-        # 개수가 맞지 않거나 비어 있으면(토크를 채우지 않는 발행자) 모른다(None)로 둔다
-        self.dq_measured = [float(v) for v in velocities] if velocities and len(velocities) == n else None
-        self.tau_measured = [float(v) for v in efforts] if efforts and len(efforts) == n else None
+        indices = [names.index(name) for name in expected]
+
+        def ordered(values):
+            if values is None or len(values) != len(expected) or not all(map(math.isfinite, values)):
+                return None
+            return [float(values[i]) for i in indices]
+
+        self.q_measured = ordered(positions)
+        self.dq_measured = ordered(velocities) if self.q_measured is not None else None
+        self.tau_measured = ordered(efforts) if self.q_measured is not None else None
 
     def handle_grasp_feedback(self, held, now):
         """브리지가 알려 준 실제 파지 결과(held: 잡은 물체 이름 또는 None). 적재 상태는 이 값이 기준이다.
