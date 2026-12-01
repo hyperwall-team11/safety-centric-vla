@@ -59,6 +59,7 @@ from .models import (
     HazardStatus,
     HazardType,
     NaturalLanguageTaskRequest,
+    Observation,
     OpenVlaActionSubmission,
     OperatorEstopRequest,
     PhysicalObject,
@@ -87,6 +88,7 @@ from .models import (
     utc_now,
 )
 from .openvla_adapter import convert_openvla_action_7d
+from .observation_fusion import FusionStatus, fuse_observation
 from .planner_factory import action_planner_from_environment
 from .safety import (
     SENSOR_FRAME_TIMEOUT,
@@ -238,6 +240,7 @@ def apply_successful_action_state(
 class OntologyObjectType(str, Enum):
     ROBOT = "Robot"
     SENSOR = "Sensor"
+    OBSERVATION = "Observation"
     WORKER = "Worker"
     PHYSICAL_OBJECT = "PhysicalObject"
     ZONE = "Zone"
@@ -251,6 +254,7 @@ class OntologyObjectType(str, Enum):
 OntologyObject = (
     Robot
     | Sensor
+    | Observation
     | Worker
     | PhysicalObject
     | Zone
@@ -263,6 +267,7 @@ OntologyObject = (
 OBJECT_STORE_ATTRIBUTES = {
     OntologyObjectType.ROBOT: "robots",
     OntologyObjectType.SENSOR: "sensors",
+    OntologyObjectType.OBSERVATION: "observations",
     OntologyObjectType.WORKER: "workers",
     OntologyObjectType.PHYSICAL_OBJECT: "objects",
     OntologyObjectType.ZONE: "zones",
@@ -380,6 +385,7 @@ class StateSnapshot(BaseModel):
     workers_observed_at: AwareDatetime | None
     robots: list[Robot]
     sensors: list[Sensor]
+    observations: list[Observation]
     workers: list[Worker] | None
     physical_objects: list[PhysicalObject]
     zones: list[Zone]
@@ -419,6 +425,7 @@ def make_state_snapshot(
             "workers_observed_at": store.workers_observed_at,
             "robots": list(store.robots.values()),
             "sensors": list(store.sensors.values()),
+            "observations": list(store.observations.values()),
             "workers": None if store.workers is None else list(store.workers),
             "physical_objects": list(store.objects.values()),
             "zones": list(store.zones.values()),
@@ -1424,6 +1431,78 @@ class WorkerSnapshot(BaseModel):
     workers: list[Worker]
 
 
+class ObservationIngestResponse(BaseModel):
+    observation: Observation
+    fusion_status: FusionStatus
+    hazard_event: HazardEvent | None
+    missing_sensor_ids: list[str]
+
+
+@app.post(
+    "/observations",
+    response_model=ObservationIngestResponse,
+    status_code=status.HTTP_201_CREATED,
+)
+def create_observation(
+    observation: Observation,
+    http_request: Request,
+) -> ObservationIngestResponse:
+    require_api_role(http_request, SENSOR_ROLES)
+    ingested_at = utc_now()
+    if observation.timestamp.tzinfo is None or observation.timestamp.utcoffset() is None:
+        raise HTTPException(
+            status_code=422,
+            detail="Observation timestamp에는 시간대가 필요합니다.",
+        )
+    if observation.timestamp > ingested_at:
+        raise HTTPException(
+            status_code=422,
+            detail="미래 시각의 Observation입니다.",
+        )
+
+    with store.lock:
+        sensor = store.sensors.get(observation.sensor_id)
+        if sensor is None:
+            raise HTTPException(
+                status_code=422,
+                detail=f"등록되지 않은 sensor_id: {observation.sensor_id}",
+            )
+        if observation.observation_id in store.observations:
+            raise HTTPException(
+                status_code=409,
+                detail="이미 등록된 observation_id입니다.",
+            )
+        stored = observation.model_copy(update={"ingested_at": ingested_at})
+        store.observations[stored.observation_id] = stored
+        fusion = fuse_observation(
+            stored,
+            sensor,
+            sensors=store.sensors.values(),
+            robots=store.robots.values(),
+            zones=store.zones.values(),
+            observations=store.observations,
+            hazards=store.hazards,
+        )
+        stop_robot_ids: list[str] = []
+        if fusion.hazard is not None:
+            # 새 위험 관측은 이전 clearance보다 우선하며 ACKNOWLEDGED를 다시 OPEN으로 연다.
+            store.hazard_clearances.pop(fusion.hazard.hazard_id, None)
+            stop_robot_ids = robots_to_stop(fusion.hazard)
+            if stop_robot_ids:
+                store.estop_hazard_ids.add(fusion.hazard.hazard_id)
+
+    if stop_robot_ids:
+        sync_estop(
+            f"{fusion.hazard.hazard_id} → {', '.join(stop_robot_ids)}"
+        )
+    return ObservationIngestResponse(
+        observation=stored,
+        fusion_status=fusion.status,
+        hazard_event=fusion.hazard,
+        missing_sensor_ids=list(fusion.missing_sensor_ids),
+    )
+
+
 @app.get(
     "/workers/snapshot",
     response_model=WorkerSnapshot,
@@ -2380,7 +2459,9 @@ def create_hazard(hazard: HazardEvent) -> HazardEvent:
             )
 
         # 4. 유효한 HazardEvent만 저장
-        # Observation, Worker는 현재 등록 저장소가 없어 검사 제외
+        # CV 직접 등록 호환 경로의 source ID는 외부 JSONL을 가리킬 수 있으므로
+        # Observation 저장소 존재를 강제하지 않는다. /observations 융합 경로는
+        # 실제 저장된 Observation ID만 source_observation_ids에 넣는다.
         store.hazards[hazard.hazard_id] = hazard
         stop_robot_ids = robots_to_stop(hazard)
         if stop_robot_ids:

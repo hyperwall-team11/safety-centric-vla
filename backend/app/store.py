@@ -15,6 +15,7 @@ from .models import (
     ExecutionLog,
     HazardClearanceEvidence,
     HazardEvent,
+    Observation,
     PhysicalObject,
     Robot,
     SafetyRule,
@@ -79,6 +80,7 @@ class RedisClient(Protocol):
 def _initialize_empty_state(target: Any) -> None:
     target.robots: dict[str, Robot] = {}
     target.sensors: dict[str, Sensor] = {}
+    target.observations: dict[str, Observation] = {}
     target.workers: list[Worker] | None = None
     target.workers_observed_at: datetime | None = None
     target.zones: dict[str, Zone] = {}
@@ -114,6 +116,9 @@ def _serialize_state(source: Any) -> dict[str, Any]:
         "version": SNAPSHOT_VERSION,
         "robots": {key: _dump_model(value) for key, value in source.robots.items()},
         "sensors": {key: _dump_model(value) for key, value in source.sensors.items()},
+        "observations": {
+            key: _dump_model(value) for key, value in source.observations.items()
+        },
         "workers": (
             None if source.workers is None else [_dump_model(value) for value in source.workers]
         ),
@@ -175,6 +180,11 @@ def _restore_state(target: Any, snapshot: dict[str, Any]) -> None:
     }
     target.sensors = {
         key: Sensor.model_validate(value) for key, value in snapshot["sensors"].items()
+    }
+    # Observation 저장소가 추가되기 전 v1 스냅샷도 빈 컬렉션으로 복구한다.
+    target.observations = {
+        key: Observation.model_validate(value)
+        for key, value in snapshot.get("observations", {}).items()
     }
     workers = snapshot["workers"]
     target.workers = (
