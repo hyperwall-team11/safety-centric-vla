@@ -185,6 +185,7 @@ class StateWebSocketTest(unittest.TestCase):
 
         with self.client.websocket_connect(
             f"/ws/state?since_revision={current_revision}"
+            f"&since_stream_id={main.state_broadcaster.stream_id}"
         ) as websocket:
             snapshot = websocket.receive_json()
 
@@ -192,7 +193,20 @@ class StateWebSocketTest(unittest.TestCase):
         self.assertEqual(snapshot["recovery_mode"], "RESUMED")
         self.assertEqual(snapshot["resume_from_revision"], current_revision)
 
-    def test_revision_gap_or_server_restart_requires_full_resync(self) -> None:
+    def test_reconnect_with_equal_revision_from_another_stream_resyncs(self) -> None:
+        current_revision = main.state_broadcaster.revision
+        old_stream = type(main.state_broadcaster)()
+        for stream_query in ("", f"&since_stream_id={old_stream.stream_id}"):
+            with self.subTest(stream_query=stream_query):
+                with self.client.websocket_connect(
+                    f"/ws/state?since_revision={current_revision}{stream_query}"
+                ) as websocket:
+                    snapshot = websocket.receive_json()
+                self.assertEqual(snapshot["revision"], current_revision)
+                self.assertEqual(snapshot["stream_id"], main.state_broadcaster.stream_id)
+                self.assertEqual(snapshot["recovery_mode"], "FULL_RESYNC")
+
+    def test_revision_gap_requires_full_resync(self) -> None:
         current_revision = main.state_broadcaster.publish()
         cases = (current_revision - 1, current_revision + 100)
 
@@ -200,6 +214,7 @@ class StateWebSocketTest(unittest.TestCase):
             with self.subTest(since_revision=since_revision):
                 with self.client.websocket_connect(
                     f"/ws/state?since_revision={since_revision}"
+                    f"&since_stream_id={main.state_broadcaster.stream_id}"
                 ) as websocket:
                     snapshot = websocket.receive_json()
                 self.assertEqual(snapshot["revision"], current_revision)

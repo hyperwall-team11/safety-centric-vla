@@ -373,6 +373,7 @@ app.openapi = build_openapi_schema
 class StateSnapshot(BaseModel):
     type: Literal["STATE_SNAPSHOT"] = "STATE_SNAPSHOT"
     revision: int
+    stream_id: str
     recovery_mode: StateRecoveryMode
     resume_from_revision: int | None = None
     observed_at: AwareDatetime
@@ -393,6 +394,7 @@ def make_state_snapshot(
     *,
     recovery_mode: StateRecoveryMode | None = None,
     resume_from_revision: int | None = None,
+    resume_from_stream_id: str | None = None,
 ) -> dict:
     """Copy a consistent store view quickly, then validate and serialize unlocked."""
     with store.lock:
@@ -400,13 +402,17 @@ def make_state_snapshot(
         if recovery_mode is None:
             if resume_from_revision is None:
                 recovery_mode = StateRecoveryMode.INITIAL
-            elif resume_from_revision == revision:
+            elif (
+                resume_from_stream_id == state_broadcaster.stream_id
+                and resume_from_revision == revision
+            ):
                 recovery_mode = StateRecoveryMode.RESUMED
             else:
-                # 서버 재시작으로 revision이 감소한 경우도 이력 연속성을 추정하지 않는다.
+                # 재시작 전후에 revision이 같아도 같은 스냅샷으로 간주하지 않는다.
                 recovery_mode = StateRecoveryMode.FULL_RESYNC
         snapshot_values = {
             "revision": revision,
+            "stream_id": state_broadcaster.stream_id,
             "recovery_mode": recovery_mode,
             "resume_from_revision": resume_from_revision,
             "observed_at": utc_now(),
@@ -506,6 +512,7 @@ async def stream_state(websocket: WebSocket) -> None:
         if not await send_state_snapshot(
             websocket,
             resume_from_revision=since_revision,
+            resume_from_stream_id=websocket.query_params.get("since_stream_id"),
         ):
             return
         last_sent_at = loop.time()
@@ -542,11 +549,13 @@ async def send_state_snapshot(
     *,
     recovery_mode: StateRecoveryMode | None = None,
     resume_from_revision: int | None = None,
+    resume_from_stream_id: str | None = None,
 ) -> bool:
     snapshot = await asyncio.to_thread(
         make_state_snapshot,
         recovery_mode=recovery_mode,
         resume_from_revision=resume_from_revision,
+        resume_from_stream_id=resume_from_stream_id,
     )
     try:
         await websocket.send_json(snapshot)
