@@ -97,7 +97,7 @@ macOS에서는 같은 Mac 안의 노드끼리도 서로 못 찾는 문제가 있
 | `pixi run tiago-adapter` | 공통 Action을 `/cmd_vel`·`/arm/command`로 바꾸는 TIAGo 어댑터 실행 |
 | `pixi run roundtrip` | Mock 어댑터 + 하네스 왕복·적합성 시험 (13개 항목) |
 | `pixi run backend-move-e2e` | 자연어 MOVE_TO → Backend → ROS 2 → TIAGo → MuJoCo → RESULT 최소 E2E |
-| `pixi run backend-hazard-e2e` | 실행 중 CRITICAL HazardEvent → E-Stop → Robot·Task·Proposal HELD E2E |
+| `pixi run backend-hazard-e2e` | 실행 중 CCTV Observation → CRITICAL HazardEvent → E-Stop → Robot·Task·Proposal HELD E2E |
 | `pixi run tiago-ee-delta-e2e` | OpenVLA EE_DELTA → `/arm/command` → TIAGo IK·관절 제어 → `/arm/result` E2E |
 | `pixi run arm` / `arm-view` | Panda 로봇 팔 집기·놓기 / 뷰어로 보기 (처음 실행 시 모델 33MB를 내려받음) |
 | `pixi run fetch-models` | 저장소에 올리지 않는 모델(Panda)만 내려받기 |
