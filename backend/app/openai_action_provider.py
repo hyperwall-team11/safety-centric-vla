@@ -43,20 +43,27 @@ def _positive_timeout(raw: str | None) -> float:
     return value
 
 
-def _exact_destination_schema(task: TaskOrder) -> dict[str, Any]:
+def _destination_candidate_schema(task: TaskOrder) -> dict[str, Any]:
+    """Return the destination shape without pre-approving model values.
+
+    Structured Outputs validates syntax only. The existing VLA context boundary
+    verifies the model-selected target and frame against the trusted TaskOrder.
+    Keeping semantic values out of ``enum`` makes that boundary observable in
+    tests and prevents the Provider from silently constructing the answer.
+    """
     destination = task.destination
     if isinstance(destination, CoordinateDestination):
         return {
             "type": "object",
             "properties": {
                 "type": {"type": "string", "enum": ["COORDINATE"]},
-                "frame_id": {"type": "string", "enum": [destination.frame_id]},
+                "frame_id": {"type": "string", "minLength": 1},
                 "position": {
                     "type": "object",
                     "properties": {
-                        "x": {"type": "number", "enum": [destination.position.x]},
-                        "y": {"type": "number", "enum": [destination.position.y]},
-                        "z": {"type": "number", "enum": [destination.position.z]},
+                        "x": {"type": "number"},
+                        "y": {"type": "number"},
+                        "z": {"type": "number"},
                     },
                     "required": ["x", "y", "z"],
                     "additionalProperties": False,
@@ -69,7 +76,7 @@ def _exact_destination_schema(task: TaskOrder) -> dict[str, Any]:
         "type": "object",
         "properties": {
             "type": {"type": "string", "enum": ["ZONE"]},
-            "zone_id": {"type": "string", "enum": [destination.zone_id]},
+            "zone_id": {"type": "string", "minLength": 1},
         },
         "required": ["type", "zone_id"],
         "additionalProperties": False,
@@ -80,7 +87,7 @@ def _output_schema(
     task: TaskOrder,
     robot: Robot,
     generation_request: ProposalGenerationRequest,
-) -> tuple[ActionType, float, dict[str, Any]]:
+) -> tuple[ActionType, dict[str, Any]]:
     try:
         action_type = detect_requested_action(
             task.instruction,
@@ -91,12 +98,8 @@ def _output_schema(
     if action_type in {ActionType.STOP, ActionType.RESUME}:
         raise OpenAIActionProviderError("STOP·RESUME은 OpenAI 일반 행동 제안에서 생성하지 않습니다.")
 
-    safe_speed = min(
-        generation_request.speed_limit or 0.4,
-        0.4,
-        robot.motion_limits.max_speed,
-    )
-    destination_schema = _exact_destination_schema(task)
+    destination_schema = _destination_candidate_schema(task)
+    positive_speed_schema = {"type": "number", "exclusiveMinimum": 0}
     if action_type == ActionType.MOVE_TO:
         if task.target_object_id is not None or generation_request.manipulation is not None:
             raise OpenAIActionProviderError("MOVE_TO 문맥에 물체 조작 요청이 포함되었습니다.")
@@ -104,7 +107,7 @@ def _output_schema(
             "type": "object",
             "properties": {
                 "target_pose": destination_schema,
-                "speed_limit": {"type": "number", "enum": [safe_speed]},
+                "speed_limit": positive_speed_schema,
             },
             "required": ["target_pose", "speed_limit"],
             "additionalProperties": False,
@@ -139,8 +142,8 @@ def _output_schema(
             "action_type": {"type": "string", "enum": [action_type.value]},
             "parameters": parameters_schema,
             "trajectory": {"type": "null"},
-            "frame_id": {"type": "string", "enum": [frame_id]},
-            "speed_limit": {"type": "number", "enum": [safe_speed]},
+            "frame_id": {"type": "string", "minLength": 1},
+            "speed_limit": positive_speed_schema,
         },
         "required": [
             "action_type",
@@ -151,7 +154,7 @@ def _output_schema(
         ],
         "additionalProperties": False,
     }
-    return action_type, safe_speed, schema
+    return action_type, schema
 
 
 def _extract_output_text(response: Mapping[str, Any]) -> str:
@@ -228,7 +231,7 @@ class OpenAIResponsesActionProvider:
         *,
         destination_zone: Zone | None = None,
     ) -> Mapping[str, Any]:
-        action_type, safe_speed, schema = _output_schema(
+        action_type, schema = _output_schema(
             task,
             robot,
             generation_request,
@@ -245,16 +248,21 @@ class OpenAIResponsesActionProvider:
                 None if destination_zone is None else destination_zone.model_dump(mode="json")
             ),
             "required_action_type": action_type.value,
-            "maximum_safe_speed": safe_speed,
+            "requested_speed_limit": generation_request.speed_limit,
+            "default_candidate_speed": 0.4,
+            "robot_motion_limits": robot.motion_limits.model_dump(mode="json"),
         }
         payload = {
             "model": self.model_version,
             "store": False,
             "instructions": (
                 "You generate one robot ActionProposal payload from trusted context. "
-                "Never add IDs, change the target, change the coordinate frame, or create "
-                "STOP/RESUME. Follow the JSON schema exactly. Safety evaluation happens "
-                "after generation and may still reject the proposal."
+                "Never add IDs or create STOP/RESUME. Copy the TaskOrder target and required "
+                "coordinate frame exactly. If requested_speed_limit is present, preserve it "
+                "exactly; otherwise use default_candidate_speed. Do not clamp a candidate to "
+                "robot or safety limits. Follow the JSON schema exactly. Backend context "
+                "validation rejects changed targets or frames, and a separate Safety Gate may "
+                "reject unsafe speed or trajectory values after generation."
             ),
             "input": json.dumps(context, ensure_ascii=False),
             "text": {

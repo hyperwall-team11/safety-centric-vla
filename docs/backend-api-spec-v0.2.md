@@ -269,6 +269,14 @@ VLA Provider 추론은 위험 이벤트·Worker 관측·Robot 상태 갱신을 �
 주입하며 모델 응답도 기존 VLA 문맥 검증과 안전 평가를 우회하지 않는다. 기본값
 `rule-based`는 외부 API를 호출하지 않는 기존 동작이다.
 
+OpenAI Structured Outputs는 행동 후보의 구조만 강제한다. 목적지·좌표계는 모델 출력 뒤
+TaskOrder·Robot 문맥과 대조하며 불일치하면 저장하지 않는다. 생성 요청의 `speed_limit`은
+Provider가 안전 상한으로 낮추지 않고 후보값으로 그대로 전달한다. 따라서 기본 상한
+`0.4 m/s`, Robot 상한 또는 Zone 상한을 넘는 후보도 생성될 수 있으며, 이는 후속
+`rule-speed-limit` 평가에서 `REJECTED`가 된다. `speed_limit`을 생략했을 때만 후보 기본값
+`0.4 m/s`를 사용한다. 이 분리는 모델 출력과 Safety Gate의 책임을 명확히 하고 속도 초과
+차단 시나리오를 Provider 종류와 무관하게 재현한다.
+
 `GET /task-orders/{task_id}/action-proposals`는 해당 TaskOrder의 Proposal만 배열로 반환한다.
 
 `POST /task-orders/{task_id}/resume-proposal`은 `HELD` TaskOrder와 `HOLD` 또는 `ESTOP`

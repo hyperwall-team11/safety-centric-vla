@@ -5,13 +5,14 @@ from io import BytesIO
 from unittest.mock import patch
 from urllib.error import HTTPError
 
-from app.action_planner import RuleBasedActionPlanner, VlaActionPlanner
+from app.action_planner import ActionPlanningError, RuleBasedActionPlanner, VlaActionPlanner
 from app.models import ProposalGenerationRequest, Robot, TaskOrder
 from app.openai_action_provider import (
     OpenAIActionProviderError,
     OpenAIResponsesActionProvider,
 )
 from app.planner_factory import action_planner_from_environment
+from app.safety import default_rules, evaluate_proposal
 
 
 ROBOT = Robot.model_validate({
@@ -130,7 +131,82 @@ class OpenAIActionProviderTest(unittest.TestCase):
             payload["text"]["format"]["schema"]["properties"]["action_type"]["enum"],
             ["MOVE_TO"],
         )
+        schema = payload["text"]["format"]["schema"]
+        self.assertEqual(
+            schema["properties"]["speed_limit"],
+            {"type": "number", "exclusiveMinimum": 0},
+        )
+        self.assertNotIn(
+            "enum",
+            schema["properties"]["parameters"]["properties"]["target_pose"]
+            ["properties"]["position"]["properties"]["x"],
+        )
+        context = json.loads(payload["input"])
+        self.assertEqual(context["requested_speed_limit"], 0.2)
+        self.assertNotIn("maximum_safe_speed", context)
         self.assertNotIn("test-key", json.dumps(payload))
+
+    def test_unsafe_requested_speed_reaches_safety_gate_without_provider_clamp(self):
+        output = {
+            "action_type": "MOVE_TO",
+            "parameters": {
+                "target_pose": TASK.destination.model_dump(mode="json"),
+                "speed_limit": 0.6,
+            },
+            "trajectory": None,
+            "frame_id": "world",
+            "speed_limit": 0.6,
+        }
+        transport = RecordingUrlopen(output)
+        provider = OpenAIResponsesActionProvider("test-key", urlopen=transport)
+        proposal = VlaActionPlanner(provider).plan(
+            TASK,
+            ROBOT,
+            ProposalGenerationRequest(speed_limit=0.6),
+        )
+
+        self.assertEqual(proposal.speed_limit, 0.6)
+        payload = json.loads(transport.requests[0][0].data)
+        context = json.loads(payload["input"])
+        self.assertEqual(context["requested_speed_limit"], 0.6)
+        self.assertEqual(context["robot_motion_limits"]["max_speed"], 0.5)
+        rule_results, _, _ = evaluate_proposal(
+            proposal,
+            TASK,
+            ROBOT,
+            [],
+            default_rules(),
+            [],
+        )
+        speed_result = next(
+            result for result in rule_results if result.rule_id == "rule-speed-limit"
+        )
+        self.assertFalse(speed_result.passed)
+        self.assertIn("0.6m/s > 허용 속도 0.4m/s", speed_result.reason)
+
+    def test_model_selected_target_is_checked_against_trusted_task_context(self):
+        changed_target = TASK.destination.model_dump(mode="json")
+        changed_target["position"]["x"] = 9
+        transport = RecordingUrlopen({
+            "action_type": "MOVE_TO",
+            "parameters": {
+                "target_pose": changed_target,
+                "speed_limit": 0.2,
+            },
+            "trajectory": None,
+            "frame_id": "world",
+            "speed_limit": 0.2,
+        })
+        planner = VlaActionPlanner(
+            OpenAIResponsesActionProvider("test-key", urlopen=transport)
+        )
+
+        with self.assertRaisesRegex(ActionPlanningError, "목적지와 다릅니다"):
+            planner.plan(
+                TASK,
+                ROBOT,
+                ProposalGenerationRequest(speed_limit=0.2),
+            )
 
     def test_refusal_fails_closed(self):
         provider = OpenAIResponsesActionProvider(
