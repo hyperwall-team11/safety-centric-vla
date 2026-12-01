@@ -20,7 +20,7 @@ ROS 2 제어 어댑터, 안전 경로(HOLD·E-Stop), MuJoCo 시뮬레이션 환�
 | #97 | MuJoCo ② 작업자 이동 예측: Worker `velocity`로 등속 외삽, 예측 시간에 따라 여유 반경 확대 (요청 형식·수치 잠정, 예측 오차 평가 미구현) | 진행 중 | `pixi run test` |
 | #55 | Three.js CCTV 실시간 발행: 브리지 MuJoCo 상태 → Three.js 렌더 → `/cctv_{n}/image_raw`(stamp = 시뮬레이션 시각) | 완료 (카메라당 15Hz) | `pixi run bridge-threejs` + `pixi run cctv-threejs` |
 | AMR | 이동형 운반 로봇(AMR) 2대: 창고 ↔ TIAGo 작업 셀 팔레트 운반, `MOVE_TO`·`MANIPULATE`(싣기·내리기) 어댑터, 사전 시뮬레이션 차체 크기에 실린 팔레트 반영 | 완료 | `pixi run amr-demo`, `pixi run test` |
-| #96 | 관절 토크·속도 보고: 브리지 `/joint_states`에 `effort` 채움, 팔 어댑터 상태 `joints`에 `velocities`·`efforts` 추가 (관측용. 한계 검사·초과 시 HOLD는 #51 결정 후) | 진행 중 | `pixi run test` |
+| #96 | 관절 토크·속도 보고 및 선택형 MuJoCo 관절 한계 감시 | 구현 | `pixi run test` |
 
 다음 단계는 Backend와 TIAGo 어댑터를 함께 띄운 통합 시나리오 자동화입니다.
 
@@ -404,6 +404,10 @@ pixi run arm-cycle-demo   # 데모: 4대가 상자를 계속 옮김 (검증 서�
 | `/<seg>/arm/grasp_state` | 브리지 → 어댑터 | `std_msgs/String` JSON `{closed, held}`. 그리퍼 명령마다 실제로 잡은 물체 이름(`held`, 못 잡으면 `null`)을 알린다. 어댑터는 이 결과로 파지 성공을 확정하고, 실패하거나 1초 안에 오지 않으면 `HW_ERROR`로 끝낸다 |
 | `/<seg>/joint_states` | 브리지 → 어댑터 | `sensor_msgs/JointState` 실제 관절각·속도·토크(`effort`, N·m) |
 | `/adapter/<seg>/state` | 어댑터 → 검증 서버 | 기존 상태에 `robot_model`, `joints`, `tcp_position`, `gripper_closed`, `holding_object_id` 추가. `joints`는 `names`, `positions`(rad), `velocities`(rad/s), `efforts`(N·m, #96). 속도·토크를 못 받았거나 개수가 맞지 않으면 `null` |
+
+**관절 감시 (#51, #96)**: MuJoCo 브리지는 기본 50 Hz로 관절 위치·속도·액추에이터 힘을 보고하고 팔 어댑터는 상태를 10 Hz로 발행합니다. 팔의 회전 관절은 rad, rad/s, N·m를 사용합니다. 관절 이름으로 입력을 정렬하고 누락·비유한 값은 미확인으로 보고합니다.
+
+MuJoCo 팔에 `max_joint_speed_rad_s` 또는 `max_joint_effort_nm`을 양수로 설정하면 이름별 절댓값을 검사합니다. 항목별 기본값 0은 감시 기능을 끕니다. 시뮬레이션 시험에서는 예를 들어 1 rad/s와 10 N·m를 설정해 한계 경로를 확인할 수 있습니다. 이 예시는 실기 허용치로 사용할 수 없습니다. 감시 중 0.2초를 넘긴 피드백이나 필수 값 누락은 실행·복귀를 차단하고, 이동 중에는 한계 초과와 같이 `RULE_ENGINE`으로 `HOLD`를 보고합니다. 복귀에는 정상 관절 피드백과 기존 하트비트·E-Stop 조건이 모두 필요합니다.
 
 **`MANIPULATE` 사전 시뮬레이션 (잠정)**: 제어 계약 13.1절은 대상 물체와 관절 초기 상태 형식을 정하지 않았습니다. 아래 형식은 CTL이 제안하는 **잠정 형식**이며 Backend·ONT 승인 후 계약에 넣습니다.
 
