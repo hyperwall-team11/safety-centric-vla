@@ -12,7 +12,7 @@
 Redis에 버전화된 상태 스냅샷을 저장해 프로세스 재시작 후에도 복구합니다.
 Redis 연결·잠금·저장이 실패하면 fail-closed로 `503`을 반환합니다. 제어 명령을 이미
 발행한 뒤 실행 상태 커밋이 실패한 경우에만 상태 불일치를 막기 위해 E-Stop도 발행합니다.
-운영 화면은 `WS /ws/state`에서 연결 직후와 상태 변경 시 전체 상태 스냅샷을 구독할 수 있습니다. 연속 변경은 최소 200ms 간격으로 합쳐 전송하고 ExecutionLog는 최근 100건만 포함하며, 전체 로그는 `GET /execution-logs`로 조회합니다.
+운영 화면은 `WS /ws/state`에서 연결 직후와 상태 변경 시 전체 상태 스냅샷을 구독할 수 있습니다. 연속 변경은 최소 200ms 간격으로 합쳐 전송하고 ExecutionLog는 최근 100건만 포함하며, 전체 로그는 `GET /execution-logs`로 조회합니다. 재연결할 때 마지막 revision과 스트림 식별자를 `?since_revision=<정수>&since_stream_id=<stream_id>`로 보내면 응답의 `recovery_mode`가 같은 상태를 이어받은 `RESUMED`인지 전체 재동기화가 필요한 `FULL_RESYNC`인지 알려줍니다. 쿼리를 생략한 기존 클라이언트는 `INITIAL` 전체 스냅샷을 그대로 받습니다.
 
 금지구역 이동 경로 검사는 기존 GeoJSON `Polygon/coordinates`와
 [Backend–CTL 계약](../docs/backend-ctl-contract-v0.1.md)의 `polygon/points`를 지원합니다.

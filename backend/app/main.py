@@ -325,6 +325,14 @@ PUBLIC_HTTP_PREFIXES = ("/console/assets/",)
 STATE_WEBSOCKET_PROTOCOL = "state.v1"
 
 
+class StateRecoveryMode(str, Enum):
+    INITIAL = "INITIAL"
+    RESUMED = "RESUMED"
+    FULL_RESYNC = "FULL_RESYNC"
+    LIVE = "LIVE"
+    HEARTBEAT = "HEARTBEAT"
+
+
 class AuthStatus(BaseModel):
     enabled: bool
     subject: str | None = None
@@ -365,6 +373,9 @@ app.openapi = build_openapi_schema
 class StateSnapshot(BaseModel):
     type: Literal["STATE_SNAPSHOT"] = "STATE_SNAPSHOT"
     revision: int
+    stream_id: str
+    recovery_mode: StateRecoveryMode
+    resume_from_revision: int | None = None
     observed_at: AwareDatetime
     workers_observed_at: AwareDatetime | None
     robots: list[Robot]
@@ -379,11 +390,31 @@ class StateSnapshot(BaseModel):
     execution_logs: list[ExecutionLog]
 
 
-def make_state_snapshot() -> dict:
+def make_state_snapshot(
+    *,
+    recovery_mode: StateRecoveryMode | None = None,
+    resume_from_revision: int | None = None,
+    resume_from_stream_id: str | None = None,
+) -> dict:
     """Copy a consistent store view quickly, then validate and serialize unlocked."""
     with store.lock:
+        revision = state_broadcaster.revision
+        if recovery_mode is None:
+            if resume_from_revision is None:
+                recovery_mode = StateRecoveryMode.INITIAL
+            elif (
+                resume_from_stream_id == state_broadcaster.stream_id
+                and resume_from_revision == revision
+            ):
+                recovery_mode = StateRecoveryMode.RESUMED
+            else:
+                # 재시작 전후에 revision이 같아도 같은 스냅샷으로 간주하지 않는다.
+                recovery_mode = StateRecoveryMode.FULL_RESYNC
         snapshot_values = {
-            "revision": state_broadcaster.revision,
+            "revision": revision,
+            "stream_id": state_broadcaster.stream_id,
+            "recovery_mode": recovery_mode,
+            "resume_from_revision": resume_from_revision,
             "observed_at": utc_now(),
             "workers_observed_at": store.workers_observed_at,
             "robots": list(store.robots.values()),
@@ -454,6 +485,17 @@ async def stream_state(websocket: WebSocket) -> None:
             )
             return
     websocket.state.auth_principal = principal
+    raw_since_revision = websocket.query_params.get("since_revision")
+    since_revision: int | None = None
+    if raw_since_revision is not None:
+        try:
+            since_revision = int(raw_since_revision)
+        except ValueError:
+            await websocket.close(code=4400, reason="since_revision은 0 이상의 정수여야 합니다.")
+            return
+        if since_revision < 0:
+            await websocket.close(code=4400, reason="since_revision은 0 이상의 정수여야 합니다.")
+            return
     requested_protocols = {
         protocol.strip()
         for protocol in websocket.headers.get("sec-websocket-protocol", "").split(",")
@@ -467,7 +509,11 @@ async def stream_state(websocket: WebSocket) -> None:
     subscription = state_broadcaster.subscribe()
     try:
         loop = asyncio.get_running_loop()
-        if not await send_state_snapshot(websocket):
+        if not await send_state_snapshot(
+            websocket,
+            resume_from_revision=since_revision,
+            resume_from_stream_id=websocket.query_params.get("since_stream_id"),
+        ):
             return
         last_sent_at = loop.time()
         while True:
@@ -476,8 +522,9 @@ async def stream_state(websocket: WebSocket) -> None:
                     subscription.event.wait(),
                     timeout=STATE_HEARTBEAT_SECONDS,
                 )
+                recovery_mode = StateRecoveryMode.LIVE
             except asyncio.TimeoutError:
-                pass
+                recovery_mode = StateRecoveryMode.HEARTBEAT
             remaining_interval = (
                 STATE_MIN_PUSH_INTERVAL_SECONDS - (loop.time() - last_sent_at)
             )
@@ -485,7 +532,10 @@ async def stream_state(websocket: WebSocket) -> None:
                 await asyncio.sleep(remaining_interval)
             # Delay 중 발생한 변경도 이어지는 전체 스냅샷 하나로 합친다.
             subscription.event.clear()
-            if not await send_state_snapshot(websocket):
+            if not await send_state_snapshot(
+                websocket,
+                recovery_mode=recovery_mode,
+            ):
                 return
             last_sent_at = loop.time()
     except WebSocketDisconnect:
@@ -494,8 +544,19 @@ async def stream_state(websocket: WebSocket) -> None:
         state_broadcaster.unsubscribe(subscription.subscription_id)
 
 
-async def send_state_snapshot(websocket: WebSocket) -> bool:
-    snapshot = await asyncio.to_thread(make_state_snapshot)
+async def send_state_snapshot(
+    websocket: WebSocket,
+    *,
+    recovery_mode: StateRecoveryMode | None = None,
+    resume_from_revision: int | None = None,
+    resume_from_stream_id: str | None = None,
+) -> bool:
+    snapshot = await asyncio.to_thread(
+        make_state_snapshot,
+        recovery_mode=recovery_mode,
+        resume_from_revision=resume_from_revision,
+        resume_from_stream_id=resume_from_stream_id,
+    )
     try:
         await websocket.send_json(snapshot)
     except (WebSocketDisconnect, RuntimeError):
