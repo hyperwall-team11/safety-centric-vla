@@ -221,22 +221,50 @@ class BackendCtlBridgeTest(unittest.TestCase):
 
         self.assertEqual(removed, ["proposal-1"])
 
-    def test_pending_results_are_redelivered_after_restart(self) -> None:
+    def test_pending_results_are_redelivered_after_http_server_becomes_ready(self) -> None:
         delivered = Event()
         report = AdapterResultReport(status="FAILED", reason_code="TIMEOUT")
+        pending = [("proposal-1", report)]
+        attempts = 0
+
+        def deliver_after_startup(*_args):
+            nonlocal attempts
+            attempts += 1
+            if attempts >= 2:
+                pending.clear()
+                delivered.set()
+
         dispatcher = Ros2ActionDispatcher(
-            pending_result_provider=lambda: [("proposal-1", report)]
+            pending_result_provider=lambda: list(pending),
+            result_recovery_interval_seconds=0.01,
         )
 
         with patch.object(
             dispatcher,
             "_post_result",
-            side_effect=lambda *_args: delivered.set(),
-        ) as post_result:
-            dispatcher._redeliver_pending_results()
-            self.assertTrue(delivered.wait(1))
+            side_effect=deliver_after_startup,
+        ):
+            dispatcher._start_result_recovery()
+            try:
+                self.assertTrue(delivered.wait(1))
+            finally:
+                dispatcher._stop_result_recovery()
 
-        post_result.assert_called_once_with("proposal-1", report)
+        self.assertGreaterEqual(attempts, 2)
+
+    def test_result_recovery_worker_stops_without_pending_results(self) -> None:
+        dispatcher = Ros2ActionDispatcher(
+            pending_result_provider=list,
+            result_recovery_interval_seconds=0.01,
+        )
+
+        dispatcher._start_result_recovery()
+        worker = dispatcher._result_recovery_thread
+        dispatcher._stop_result_recovery()
+
+        self.assertIsNotNone(worker)
+        self.assertFalse(worker.is_alive())
+        self.assertIsNone(dispatcher._result_recovery_thread)
 
     def test_topic_segment_preserves_json_robot_id_rule(self) -> None:
         self.assertEqual(result_topic("robot-01"), "/adapter/robot_01/result")

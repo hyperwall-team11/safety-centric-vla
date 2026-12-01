@@ -226,6 +226,7 @@ class Ros2ActionDispatcher:
         result_enqueue_handler: Callable[[str, AdapterResultReport], None] | None = None,
         result_dequeue_handler: Callable[[str], None] | None = None,
         pending_result_provider: Callable[[], list[tuple[str, AdapterResultReport]]] | None = None,
+        result_recovery_interval_seconds: float = 1.0,
     ) -> None:
         self.result_api_base = result_api_base.rstrip("/")
         self.safety_event_handler = safety_event_handler
@@ -233,10 +234,13 @@ class Ros2ActionDispatcher:
         self.result_enqueue_handler = result_enqueue_handler
         self.result_dequeue_handler = result_dequeue_handler
         self.pending_result_provider = pending_result_provider
+        self.result_recovery_interval_seconds = max(result_recovery_interval_seconds, 0.01)
         self._node: Any = None
         self._rclpy: Any = None
         self._string_type: Any = None
         self._executor_thread: threading.Thread | None = None
+        self._result_recovery_thread: threading.Thread | None = None
+        self._result_recovery_stop = threading.Event()
         self._subscriptions: dict[str, Any] = {}
         self._proposal_robots: dict[str, str] = {}
         self._lock = threading.RLock()
@@ -284,10 +288,11 @@ class Ros2ActionDispatcher:
             daemon=True,
         )
         self._executor_thread.start()
-        self._redeliver_pending_results()
+        self._start_result_recovery()
         LOGGER.info("Backend–CTL ROS 2 브리지를 시작했습니다.")
 
     def stop(self) -> None:
+        self._stop_result_recovery()
         node = self._node
         if node is None:
             return
@@ -410,12 +415,31 @@ class Ros2ActionDispatcher:
             LOGGER.exception("미반영 CTL RESULT 복구에 실패했습니다.")
             return
         for proposal_id, report in pending_results:
-            threading.Thread(
-                target=self._post_result,
-                args=(proposal_id, report),
-                name=f"ctl-result-recovery-{proposal_id}",
-                daemon=True,
-            ).start()
+            self._post_result(proposal_id, report)
+
+    def _start_result_recovery(self) -> None:
+        if self.pending_result_provider is None:
+            return
+        if self._result_recovery_thread is not None and self._result_recovery_thread.is_alive():
+            return
+        self._result_recovery_stop.clear()
+        self._result_recovery_thread = threading.Thread(
+            target=self._run_result_recovery,
+            name="ctl-result-recovery",
+            daemon=True,
+        )
+        self._result_recovery_thread.start()
+
+    def _stop_result_recovery(self) -> None:
+        self._result_recovery_stop.set()
+        if self._result_recovery_thread is not None:
+            self._result_recovery_thread.join(timeout=2)
+        self._result_recovery_thread = None
+
+    def _run_result_recovery(self) -> None:
+        # FastAPI startup hook가 반환되어 HTTP 서버가 요청을 받을 때까지 첫 전송을 늦춘다.
+        while not self._result_recovery_stop.wait(self.result_recovery_interval_seconds):
+            self._redeliver_pending_results()
 
     def _mark_result_delivered(self, proposal_id: str) -> None:
         if self.result_dequeue_handler is not None:
