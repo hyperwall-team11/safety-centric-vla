@@ -17,7 +17,7 @@ ROS 2 제어 어댑터, 안전 경로(HOLD·E-Stop), MuJoCo 시뮬레이션 환�
 | #54 | MuJoCo ② 디지털 트윈 재구성: 온톨로지 상태(Robot·Worker 스냅샷·Zone)로 장면 생성, 정답 대비 위치 오차 | 완료 | `pixi run test` |
 | #53 | MuJoCo ② 사전 시뮬레이션 서비스 `POST /twin/simulate`: `MOVE_TO` 경로 접촉·안전거리·목표 도달 판정 (판정 수치는 #50 확정 전 잠정값) | 완료 | `pixi run test`, `pixi run twin-sim` |
 | #95 | 로봇 팔 공통 어댑터(UR5e·UR10e·iiwa14·Panda), 창고형 적재·포장 구역, `MANIPULATE` 사전 시뮬레이션 (요청 형식 잠정) | 완료 | `pixi run arms-demo`, `pixi run test` |
-| #97 | MuJoCo ② 작업자 이동 예측: Worker `velocity`로 등속 외삽, 예측 시간에 따라 여유 반경 확대 (요청 형식·수치 잠정, 예측 오차 평가 미구현) | 진행 중 | `pixi run test` |
+| #97 | MuJoCo ② 작업자 이동 예측: Worker `velocity`로 등속 외삽, 예측 시간에 따라 여유 반경 확대 (Backend 추정 및 정답 경로 비교 포함) | 구현 | `pixi run test` |
 | #55 | Three.js CCTV 실시간 발행: 브리지 MuJoCo 상태 → Three.js 렌더 → `/cctv_{n}/image_raw`(stamp = 시뮬레이션 시각) | 완료 (카메라당 15Hz) | `pixi run bridge-threejs` + `pixi run cctv-threejs` |
 | AMR | 이동형 운반 로봇(AMR) 2대: 창고 ↔ TIAGo 작업 셀 팔레트 운반, `MOVE_TO`·`MANIPULATE`(싣기·내리기) 어댑터, 사전 시뮬레이션 차체 크기에 실린 팔레트 반영 | 완료 | `pixi run amr-demo`, `pixi run test` |
 | #96 | 관절 토크·속도 보고: 브리지 `/joint_states`에 `effort` 채움, 팔 어댑터 상태 `joints`에 `velocities`·`efforts` 추가 (관측용. 한계 검사·초과 시 HOLD는 #51 결정 후) | 진행 중 | `pixi run test` |
@@ -355,15 +355,16 @@ python mujoco/twin_simulate.py --request req.json          # 서버 없이 요�
 
 위 값은 #50(ONT 판정 기준·시간 제한)이 확정되기 전의 **잠정값**입니다. 확정되면 상수를 바꿉니다. 요청 시간 제한과 시간 초과 처리는 Backend가 합니다(계약 13.2).
 
-**작업자 이동 예측 (#97, 잠정)**: `state.workers.items[]`에 선택 필드 `velocity: [vx, vy, vz]`(m/s, `world`)가 있으면 작업자가 `observed_at`부터 등속으로 움직인다고 보고, 시뮬레이션 시각마다 작업자 위치를 옮깁니다(`MOVE_TO`·`MANIPULATE` 모두).
+**작업자 이동 예측 (#97)**: `state.workers.items[]`에 선택 필드 `velocity: [vx, vy, vz]`(m/s, `world`)가 있으면 작업자가 `observed_at`부터 등속으로 움직인다고 보고, 시뮬레이션 시각마다 작업자 위치를 옮깁니다(`MOVE_TO`·`MANIPULATE` 모두).
 
 - 예측 시간 τ = (`snapshot_at` − `observed_at`) + 시뮬레이션 시각. 관측 뒤 흐른 시간만큼 이미 이동한 위치에서 시작합니다.
 - 등속 외삽은 방향 전환·정지를 모르므로 여유 반경을 `0.20 + 0.10·τ` m(상한 1.0 m)로 키웁니다. 접촉(`COLLISION`)에는 커진 반경을, `min_worker_distance_m`·`UNSAFE_DISTANCE`에는 예측 위치의 몸 표면 거리를 씁니다.
 - `velocity`가 없는 작업자는 지금처럼 정지·고정 여유 반경입니다(하위 호환). 평면 속도가 2.0 m/s를 넘거나, `vz`가 0이 아니거나, 성분이 3개가 아니거나 유한하지 않으면 `ERROR`입니다.
-- 속도 출처(CV가 보고 vs Backend가 스냅샷 연속값으로 추정)는 CV·ONT 협의 대상이며, 계약 13.1절 반영은 Backend·ONT 승인이 필요합니다. MuJoCo ① 정답 경로로 예측 오차를 재는 평가는 아직 없습니다.
+- Backend는 같은 ID·센서 집합의 연속 `world` 관측이 0.2~1.0초 간격일 때 XY 속도를 추정합니다. 최신 개별 관측이 스냅샷보다 0.2초 넘게 오래됐거나, 다른 작업자가 이전·현재 위치의 2 m 이내에 있거나, 추정 속도가 2.0 m/s를 넘으면 속도를 생략합니다.
+- MuJoCo ①의 정지 구간이 있는 경로를 0.5초 간격의 관측 두 개로 예측한 1초 시험에서 등속 구간 오차는 0 m, 정지 진입 오차는 0.3 m였습니다. 실시간 CCTV 오차를 포함한 수치는 별도 검증이 필요합니다.
 
 한계: 로봇 원기둥과 등속 또는 정지한 작업자로 만든 단순화 모델의 검사입니다. 결과를 안전 보장으로 해석하지 않고, Safety Gate의 `SAFETY_DISTANCE` 판정을 대신하지 않습니다. Backend 호출·`snapshot_id` 계산·`ExecutionLog` 기록은 Backend 작업입니다.
-- 미구현: Backend에 Worker 조회 API(`GET /workers/snapshot`)가 없어 `--backend` 모드에서는 Worker 스냅샷을 파일로 넘깁니다. 작업자 속도를 보고하는 경로(CV 또는 Backend)는 아직 없습니다. 상자·작업대 같은 물체는 `state.objects`(#95)로 넣습니다.
+- 미구현: Backend에 Worker 조회 API(`GET /workers/snapshot`)가 없어 `--backend` 모드에서는 Worker 스냅샷을 파일로 넘깁니다. 상자·작업대 같은 물체는 `state.objects`(#95)로 넣습니다.
 
 ## 로봇 팔 (#95)
 

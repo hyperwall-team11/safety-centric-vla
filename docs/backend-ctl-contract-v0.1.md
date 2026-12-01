@@ -349,7 +349,7 @@ Backend는 5 Hz로 발행한다. CTL이 마지막 정상 heartbeat 후 1초 동�
 | Robot state | CTL 고유 축약 형식 | v0.1은 관측용, 후속 계약으로 분리 |
 
 | CCTV 영상 | MuJoCo 렌더링 | Three.js 렌더링 (v0.2, CTL 구현: #55) |
-| 사전 시뮬레이션 | 없음 | MuJoCo ② 서비스 (v0.2, CTL 구현: #53 `MOVE_TO`, #95 `MANIPULATE`·#97 작업자 이동 예측은 13.1절 형식 승인 대기) |
+| 사전 시뮬레이션 | 없음 | MuJoCo ② 서비스 (v0.2, CTL 구현: #53 `MOVE_TO`, #95 `MANIPULATE`는 13.1절 형식 승인 대기, #97 작업자 이동 예측) |
 
 이 차이는 명세 승인 후 Backend·CTL 각각의 구현 PR로 분리한다. 이 문서 자체는 현재 구현 완료를 의미하지 않는다.
 
@@ -423,7 +423,7 @@ Backend는 5 Hz로 발행한다. CTL이 마지막 정상 heartbeat 후 1초 동�
 | `robots[].joint_positions` | rad 배열 또는 `null` | 현재 관절각. 어댑터 상태 `joints.positions`를 그대로 쓴다. `null`이면 모델 기본 자세 |
 | `robots[].holding_object_id` | 문자열 또는 `null` | 들고 있는 물체. `PLACE`에 필요 |
 | `objects[]` | `object_id`, `frame_id`, `position`(중심, m), `size`(m) | 대상 물체·상자 장애물. `MOVE_TO`에서도 장애물로 쓴다 |
-| `workers.items[].velocity` | `[vx, vy, vz]` m/s 또는 생략 | 평면 작업자 속도(#97, `vz = 0`). 있으면 `observed_at`부터 등속으로 외삽하고 예측 시간에 따라 여유 반경을 키운다. 출처(CV 보고 vs Backend 추정)는 CV·ONT 협의 |
+| `workers.items[].velocity` | `[vx, vy, vz]` m/s 또는 생략 | 평면 작업자 속도(#97, `vz = 0`). 있으면 `observed_at`부터 등속으로 외삽하고 예측 시간에 따라 여유 반경을 키운다. Backend가 연속 CV 관측의 위치·시각 차로 추정한다. 관측이 늦거나 식별이 모호하면 생략한다 |
 
 판정은 13.2절과 같다. `MANIPULATE`에서는 팔·공구(들고 있는 동안은 물체 포함)가 다른 물체·로봇·작업자와 닿으면 `COLLISION`(팔과 대상 물체의 접촉은 제외), 작업자와 몸 표면 거리가 기준 미만이면 `UNSAFE_DISTANCE`, 경유점 도달 오차가 0.02 m를 넘으면 `GOAL_NOT_REACHED`다.
 
