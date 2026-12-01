@@ -13,6 +13,8 @@ from observation_export import ground_position
 DEFAULT_MODEL = "florence-community/Florence-2-base"
 TASK = "<CAPTION_TO_PHRASE_GROUNDING>"
 PROMPT = "A person in an orange safety vest lying on the floor."
+# CCTV 04에서 넘어져 가로로 누운 자세의 상자 가로/세로 비율 하한. fall_eval.py로 다른 값과 비교한다.
+LYING_ASPECT_RATIO = 1.35
 
 
 def project_point(point, camera):
@@ -37,7 +39,7 @@ def zone_crop(camera, polygon):
     return bounds
 
 
-def fallen_workers(prediction, camera, polygon, bounds):
+def fallen_workers(prediction, camera, polygon, bounds, min_aspect=LYING_ASPECT_RATIO):
     """누운 작업자 검출만 원본 좌표로 옮기고 검출 하단을 바닥 구역과 대조한다."""
     rotation = [camera["mat"][row:row + 3] for row in range(0, 9, 3)]
     projection = camera_from_pose(camera["pos"], rotation, camera["fovy"])
@@ -50,8 +52,7 @@ def fallen_workers(prediction, camera, polygon, bounds):
         x1, y1, x2, y2 = (float(value) for value in bbox)
         if not (0 <= x1 < x2 <= right - left and 0 <= y1 < y2 <= bottom - top):
             continue
-        # CCTV 04에서 넘어져 가로로 누운 자세를 확인한다.
-        if (x2 - x1) < 1.35 * (y2 - y1):
+        if (x2 - x1) < min_aspect * (y2 - y1):
             continue
         full_box = [x1 + left, y1 + top, x2 + left, y2 + top]
         try:
