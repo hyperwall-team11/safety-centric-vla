@@ -108,9 +108,11 @@ WebSocket `WS /ws/state`는 연결 직후와 상태 변경 시 전체 상태 스
 
 스냅샷은 `type=STATE_SNAPSHOT`, 단조 증가하는 `revision`, 서버 전송 시각 `observed_at`과 함께 Robot, Sensor, Worker, PhysicalObject, Zone, TaskOrder, ActionProposal, HazardEvent, SafetyRule 및 최근 ExecutionLog 100건을 포함한다. Worker 관측이 한 번도 없으면 `workers=null`, 관측 결과 작업자가 없으면 `workers=[]`이며, `workers_observed_at`으로 관측 시각을 제공한다. 관측 유효성은 WebSocket 연결 여부가 아니라 기존 `last_frame_at`, `workers_observed_at` 기준으로 판단한다. 전체 ExecutionLog는 `GET /execution-logs`로 조회한다.
 
-재연결 클라이언트는 마지막으로 처리한 revision을 `?since_revision=<0 이상의 정수>`로 보낸다.
-같은 revision이면 `recovery_mode=RESUMED`, 차이가 있거나 Backend 재시작으로 클라이언트 값이
-더 크면 `FULL_RESYNC` 전체 스냅샷을 반환한다. 쿼리가 없으면 `INITIAL`, 상태 변경은 `LIVE`,
+스냅샷의 `stream_id`는 Backend 상태 스트림 인스턴스마다 새로 발급된다.
+재연결 클라이언트는 마지막으로 처리한 revision과 스트림 식별자를 `since_revision`,
+`since_stream_id`로 보낸다. 두 값이 모두 현재 스냅샷과 일치하면 `RESUMED`를 반환한다.
+revision이 다르거나 스트림 식별자가 누락·변경되면 `FULL_RESYNC` 전체 스냅샷을 반환한다.
+revision 쿼리가 없으면 `INITIAL`, 상태 변경은 `LIVE`,
 15초 주기 전송은 `HEARTBEAT`다. 첫 응답의 `resume_from_revision`에는 클라이언트 값을 다시
 포함하고 이후 전송에서는 null이다. 잘못된 값은 WebSocket code `4400`으로 닫는다. 현재 계약은
 필드별 delta를 전송하지 않고 revision 불연속을 전체 스냅샷으로 복구하여 누락 상태 추정을

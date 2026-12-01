@@ -42,7 +42,7 @@ Backend 주소가 다르면 `VITE_BACKEND_URL=http://host:8000 npm run dev`. Bac
 
 ## 실시간 갱신
 
-`StateStreamProvider`가 WebSocket `/ws/state`(#76, #142)를 구독합니다. 스냅샷의 `revision`이 바뀌면 각 화면이 쓰던 조회 API를 한 번 다시 부르고, 15초 heartbeat(같은 `revision`)에는 조회하지 않습니다. 연결이 끊기거나 20초간 수신이 없으면 1~15초 간격으로 재연결하며 마지막 서버 revision을 `since_revision`으로 전달합니다. Backend가 `RESUMED`를 반환하면 같은 상태를 중복 조회하지 않고, revision 차이·Backend 재시작으로 `FULL_RESYNC`를 반환하면 전체 화면 상태를 다시 읽습니다. 연결이 없는 동안에는 기존 주기 조회(`usePolling`)로 동작하며 상단 바에 `실시간`/`주기 조회`로 표시합니다.
+`StateStreamProvider`가 WebSocket `/ws/state`(#76, #142)를 구독합니다. 스냅샷의 `revision`이 바뀌면 각 화면이 쓰던 조회 API를 한 번 다시 부르고, 15초 heartbeat(같은 `revision`)에는 조회하지 않습니다. 연결이 끊기거나 20초간 수신이 없으면 1~15초 간격으로 재연결하며 마지막 서버 revision과 스트림 식별자를 `since_revision`, `since_stream_id`로 전달합니다. Backend가 `RESUMED`를 반환하면 같은 상태를 중복 조회하지 않고, revision 또는 스트림 식별자 차이로 `FULL_RESYNC`를 반환하면 전체 화면 상태를 다시 읽습니다. 연결이 없는 동안에는 기존 주기 조회(`usePolling`)로 동작하며 상단 바에 `실시간`/`주기 조회`로 표시합니다.
 
 ## 구조
 
