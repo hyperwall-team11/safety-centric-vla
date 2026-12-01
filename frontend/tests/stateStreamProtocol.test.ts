@@ -82,3 +82,15 @@ test("잘못된 메시지와 revision은 무시한다", () => {
     false,
   );
 });
+
+test("reconnect sends the stream ID with the revision", () => {
+  const url = new URL(buildStateStreamUrl("/api", "https://console.example/", 5, "stream-a"));
+  assert.equal(url.searchParams.get("since_revision"), "5");
+  assert.equal(url.searchParams.get("since_stream_id"), "stream-a");
+});
+
+test("a different stream invalidates the same revision", () => {
+  const snapshot = { type: "STATE_SNAPSHOT", revision: 5, stream_id: "stream-b" };
+  assert.equal(shouldRefreshFromSnapshot(5, snapshot, "stream-a"), true);
+  assert.equal(shouldRefreshFromSnapshot(5, snapshot, "stream-b"), false);
+});

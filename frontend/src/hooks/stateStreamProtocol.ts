@@ -8,6 +8,7 @@ export type StateRecoveryMode =
 export type StateSnapshotMessage = {
   type?: string;
   revision?: number;
+  stream_id?: string;
   recovery_mode?: StateRecoveryMode;
   resume_from_revision?: number | null;
 };
@@ -16,11 +17,13 @@ export function buildStateStreamUrl(
   base: string,
   currentHref: string,
   sinceRevision?: number,
+  sinceStreamId?: string,
 ): string {
   const url = new URL(`${base}/ws/state`, currentHref);
   url.protocol = url.protocol === "https:" ? "wss:" : "ws:";
   if (sinceRevision !== undefined) {
     url.searchParams.set("since_revision", String(sinceRevision));
+    if (sinceStreamId) url.searchParams.set("since_stream_id", sinceStreamId);
   }
   return url.toString();
 }
@@ -28,6 +31,7 @@ export function buildStateStreamUrl(
 export function shouldRefreshFromSnapshot(
   previousRevision: number | undefined,
   message: StateSnapshotMessage,
+  previousStreamId?: string,
 ): message is StateSnapshotMessage & { revision: number } {
   if (
     message.type !== "STATE_SNAPSHOT"
@@ -38,6 +42,7 @@ export function shouldRefreshFromSnapshot(
   }
   return (
     previousRevision === undefined
+    || message.stream_id !== previousStreamId
     || message.recovery_mode === "FULL_RESYNC"
     || message.revision !== previousRevision
   );

@@ -19,9 +19,9 @@ const RECONNECT_MAX_MS = 15000;
 // heartbeat 15초 + 여유. 그동안 아무것도 오지 않으면 끊긴 것으로 본다.
 const STALE_MS = 20000;
 
-function streamUrl(sinceRevision?: number): string {
+function streamUrl(sinceRevision?: number, sinceStreamId?: string): string {
   const base = import.meta.env.VITE_API_BASE ?? "/api";
-  return buildStateStreamUrl(base, window.location.href, sinceRevision);
+  return buildStateStreamUrl(base, window.location.href, sinceRevision, sinceStreamId);
 }
 
 export function StateStreamProvider({ children }: { children: ReactNode }) {
@@ -36,6 +36,7 @@ export function StateStreamProvider({ children }: { children: ReactNode }) {
     // 서버 revision은 재연결 뒤에도 유지해 since_revision으로 복구 여부를 협상한다.
     let localRevision = 0;
     let lastServerRevision: number | undefined;
+    let lastStreamId: string | undefined;
 
     const markStale = () => {
       window.clearTimeout(staleTimer);
@@ -43,7 +44,11 @@ export function StateStreamProvider({ children }: { children: ReactNode }) {
     };
 
     const connect = () => {
-      socket = new WebSocket(streamUrl(lastServerRevision), websocketProtocols());
+      let firstSnapshot = true;
+      socket = new WebSocket(
+        streamUrl(lastServerRevision, lastStreamId),
+        websocketProtocols(),
+      );
       socket.onopen = () => { delay = RECONNECT_MIN_MS; markStale(); };
       socket.onmessage = (event) => {
         markStale();
@@ -51,7 +56,14 @@ export function StateStreamProvider({ children }: { children: ReactNode }) {
         try { message = JSON.parse(event.data); } catch { return; }
         if (message.type !== "STATE_SNAPSHOT") return;
         if (!Number.isSafeInteger(message.revision) || (message.revision as number) < 0) return;
-        if (shouldRefreshFromSnapshot(lastServerRevision, message)) localRevision += 1;
+        const previousRevision = firstSnapshot && !message.stream_id
+          ? undefined
+          : lastServerRevision;
+        if (shouldRefreshFromSnapshot(previousRevision, message, lastStreamId)) {
+          localRevision += 1;
+        }
+        firstSnapshot = false;
+        lastStreamId = message.stream_id;
         lastServerRevision = message.revision;
         setState({ connected: true, revision: localRevision });
       };
