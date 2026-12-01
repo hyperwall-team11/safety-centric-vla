@@ -90,7 +90,7 @@ def sim(monkeypatch):
 
 
 @pytest.fixture
-def client(monkeypatch, sim):
+def client_without_workers(monkeypatch, sim):
     monkeypatch.setenv(TWIN_SIMULATION_ENABLED_ENV, "1")
     store.reset()
     seed_rules()
@@ -117,8 +117,13 @@ def client(monkeypatch, sim):
         "minimum_safety_distance": 1.2,
     })
     assert r.status_code == 201, r.text
-    put_workers(c, [worker()])
     return c
+
+
+@pytest.fixture
+def client(client_without_workers):
+    put_workers(client_without_workers, [worker()])
+    return client_without_workers
 
 
 def propose(client, *, speed=0.3, trajectory=None):
@@ -176,8 +181,9 @@ def test_seed_rules_adds_new_default_rules_to_existing_store(client):
     (0.25, -0.5, None),
 ])
 def test_worker_velocity_uses_recent_matching_cctv_observations(
-    client, sim, displacement, seen_offset, expected
+    client_without_workers, sim, displacement, seen_offset, expected
 ):
+    client = client_without_workers
     current_at = datetime.now(timezone.utc) - timedelta(milliseconds=50)
     previous_at = current_at - timedelta(seconds=0.5)
     current_seen_at = current_at + timedelta(seconds=seen_offset)
@@ -190,7 +196,8 @@ def test_worker_velocity_uses_recent_matching_cctv_observations(
     assert item.get("velocity") == expected
 
 
-def test_nearby_worker_with_other_id_suppresses_ambiguous_prediction(client, sim):
+def test_nearby_worker_with_other_id_suppresses_ambiguous_prediction(client_without_workers, sim):
+    client = client_without_workers
     observed_at = datetime.now(timezone.utc) - timedelta(milliseconds=50)
     previous_at = observed_at - timedelta(seconds=0.5)
     for at, x in ((previous_at, 3.0), (observed_at, 3.25)):
