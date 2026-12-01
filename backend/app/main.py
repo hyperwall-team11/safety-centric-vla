@@ -111,6 +111,7 @@ from .twin_simulation import (
     build_simulation_request,
     collision_rule_applies,
     compute_snapshot_id,
+    estimate_worker_velocities,
     reused_pass_result,
     stale_result,
     run_simulation,
@@ -1538,6 +1539,7 @@ def replace_worker_snapshot(snapshot: WorkerSnapshot) -> WorkerSnapshot:
             if snapshot.observed_at == previous_at and workers == store.workers:
                 return snapshot
             raise HTTPException(status_code=409, detail="이미 저장된 스냅샷보다 최신이어야 합니다.")
+        store.worker_velocities = estimate_worker_velocities(store.workers, workers, snapshot.observed_at)
         store.workers = workers
         store.workers_observed_at = snapshot.observed_at
     return snapshot
@@ -1601,6 +1603,7 @@ def current_snapshot_id() -> str:
         store.workers_observed_at,
         store.hazards.values(),
         store.zones.values(),
+        worker_velocities=store.worker_velocities,
     )
 
 
@@ -1615,6 +1618,7 @@ def prepare_collision_simulation(
             robots=list(store.robots.values()),
             workers=None if store.workers is None else list(store.workers),
             workers_observed_at=store.workers_observed_at,
+            worker_velocities=store.worker_velocities,
             zones=list(store.zones.values()),
             snapshot_id=snapshot_id,
             snapshot_at=utc_now(),

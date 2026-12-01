@@ -7,7 +7,7 @@
 import json
 import threading
 import time
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import pytest
@@ -168,6 +168,26 @@ def test_seed_rules_adds_new_default_rules_to_existing_store(client):
     seed_rules()
     assert store.rules[COLLISION_RULE_ID].enabled is True
     assert store.rules[other.rule_id].enabled is other.enabled
+
+
+@pytest.mark.parametrize("displacement,seen_offset,expected", [
+    (0.25, 0.0, [0.5, 0.0, 0.0]),
+    (3.0, 0.0, None),
+    (0.25, -0.5, None),
+])
+def test_worker_velocity_uses_recent_matching_cctv_observations(
+    client, sim, displacement, seen_offset, expected
+):
+    current_at = datetime.now(timezone.utc) - timedelta(milliseconds=50)
+    previous_at = current_at - timedelta(seconds=0.5)
+    current_seen_at = current_at + timedelta(seconds=seen_offset)
+    put_workers(client, [dict(worker(), last_seen_at=previous_at.isoformat())],
+                observed_at=previous_at)
+    put_workers(client, [dict(worker(x=3 + displacement), last_seen_at=current_seen_at.isoformat())],
+                observed_at=current_at)
+    assert evaluate(client, propose(client))[0] == "APPROVED"
+    item = sim.payloads[0]["state"]["workers"]["items"][0]
+    assert item.get("velocity") == expected
 
 
 def test_pass_approves_and_sends_contract_request(client, sim):

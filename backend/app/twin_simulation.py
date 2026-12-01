@@ -145,12 +145,45 @@ def _check_straight_trajectory(proposal: ActionProposal, target_pose: dict[str, 
         raise TwinSimulationError("trajectory 끝점이 실제 전송 목표(target_pose)와 다름")
 
 
+# 두 관측이 너무 가깝거나 오래 떨어져 있으면 위치 차이를 속도로 외삽하지 않는다.
+WORKER_VELOCITY_MIN_INTERVAL_S = 0.2
+WORKER_VELOCITY_MAX_INTERVAL_S = 1.0
+WORKER_VELOCITY_MAX_SPEED_MPS = 2.0  # control/mujoco/twin_simulate.py와 동일한 입력 한계
+
+
+def estimate_worker_velocities(
+    previous: list[Worker] | None,
+    current: list[Worker],
+    observed_at: datetime,
+) -> dict[str, list[float]]:
+    by_id = {worker.worker_id: worker for worker in previous or []}
+    velocities = {}
+    for worker in current:
+        old = by_id.get(worker.worker_id)
+        if old is None or old.pose.frame_id != worker.pose.frame_id or worker.pose.frame_id != "world":
+            continue
+        if old.last_seen_at.utcoffset() is None or worker.last_seen_at.utcoffset() is None:
+            continue
+        age = (observed_at - worker.last_seen_at).total_seconds()
+        dt = (worker.last_seen_at - old.last_seen_at).total_seconds()
+        if not (0 <= age <= WORKER_VELOCITY_MIN_INTERVAL_S
+                and WORKER_VELOCITY_MIN_INTERVAL_S <= dt <= WORKER_VELOCITY_MAX_INTERVAL_S):
+            continue
+        x, y, _ = _xyz(worker.pose)
+        old_x, old_y, _ = _xyz(old.pose)
+        vx, vy = (x - old_x) / dt, (y - old_y) / dt
+        if math.hypot(vx, vy) <= WORKER_VELOCITY_MAX_SPEED_MPS:
+            velocities[worker.worker_id] = [vx, vy, 0.0]
+    return velocities
+
+
 def compute_snapshot_id(
     robots: Iterable[Robot],
     workers: list[Worker] | None,
     workers_observed_at: datetime | None,
     hazards: Iterable[HazardEvent],
     zones: Iterable[Zone],
+    worker_velocities: dict[str, list[float]] | None = None,
 ) -> str:
     """사전 시뮬레이션에 쓴 상태의 식별자(제어 계약 13.3절).
 
@@ -175,6 +208,8 @@ def compute_snapshot_id(
         ),
         "zones": sorted((z.model_dump(mode="json") for z in zones), key=lambda item: item["zone_id"]),
     }
+    if worker_velocities:
+        payload["worker_velocities"] = worker_velocities
     digest = sha256(json.dumps(payload, sort_keys=True, ensure_ascii=False).encode("utf-8"))
     return f"snap-{digest.hexdigest()[:32]}"
 
@@ -189,6 +224,7 @@ def build_simulation_request(
     zones: list[Zone],
     snapshot_id: str,
     snapshot_at: datetime,
+    worker_velocities: dict[str, list[float]] | None = None,
 ) -> dict[str, Any]:
     """제어 계약 13.1절 요청. 목표 좌표·속도는 4.1절 직렬화(`build_approved_action_command`)를 그대로 쓴다."""
     if proposal.action_type not in SIMULATED_ACTION_TYPES:
@@ -206,10 +242,16 @@ def build_simulation_request(
 
     worker_state = None
     if workers is not None and workers_observed_at is not None:
+        velocities = worker_velocities or {}
         worker_state = {
             "observed_at": _iso(workers_observed_at),
             "items": [
-                {"worker_id": w.worker_id, "frame_id": w.pose.frame_id, "position": _xyz(w.pose)}
+                {
+                    "worker_id": w.worker_id,
+                    "frame_id": w.pose.frame_id,
+                    "position": _xyz(w.pose),
+                    **({"velocity": velocities[w.worker_id]} if w.worker_id in velocities else {}),
+                }
                 for w in workers
             ],
         }
