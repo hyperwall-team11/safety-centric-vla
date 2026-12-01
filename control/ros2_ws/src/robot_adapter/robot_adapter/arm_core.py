@@ -100,11 +100,14 @@ class ArmCore(MockRobotCore):
                 return [self._result(msg.get("proposal_id"), False, ROBOT_HELD, blocker, now)]
         return super()._on_resume(msg, now)
 
+    def check_joint_safety(self, now):
+        if self.status != "MOVING" or not self._joint_limit_blocker(now):
+            return []
+        self.updated_at = now
+        return self._remember(self._halt("HOLD", "RULE_ENGINE", now, None))
+
     def tick(self, now, dt):
-        if self.status == "MOVING" and self._joint_limit_blocker(now):
-            self.updated_at = now
-            return self._remember(self._halt("HOLD", "RULE_ENGINE", now, None))
-        return super().tick(now, dt)
+        return self.check_joint_safety(now) or super().tick(now, dt)
 
     def handle_grasp_feedback(self, held, now):
         """브리지가 알려 준 실제 파지 결과(held: 잡은 물체 이름 또는 None). 적재 상태는 이 값이 기준이다.

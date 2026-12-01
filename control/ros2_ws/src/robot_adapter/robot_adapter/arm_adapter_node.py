@@ -71,10 +71,14 @@ class ArmAdapterNode(MockAdapterNode):
         )
 
     def _on_joint_states(self, msg: JointState):
+        now = time.time()
         self.core.update_joints(
             list(msg.position), list(msg.velocity), list(msg.effort),
-            names=list(msg.name), now=time.time(),
+            names=list(msg.name), now=now,
         )
+        if events := self.core.check_joint_safety(now):
+            self._emit(events)
+            self._flush()
 
     def _on_grasp_state(self, msg: String):
         try:

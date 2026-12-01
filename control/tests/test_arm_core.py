@@ -265,3 +265,15 @@ def test_joint_limits_require_fresh_feedback_and_hold_on_excess():
     assert arm.handle_action({**resume, "proposal_id": "resume"}, T0 + 0.1)[-1]["success"]
     assert arm.handle_action(manip(pid="retry"), T0 + 0.1)[-1]["status"] == "MOVING"
     assert arm.tick(T0 + 0.4, 0.3)[-1]["kind"] == "HOLD"
+
+
+def test_transient_limit_violation_stops_before_next_tick():
+    arm = ArmCore("arm-01", FakePlanner(), "ur5e", max_joint_speed_rad_s=1.0)
+    arm.handle_heartbeat(T0)
+    arm.update_joints([0, 0], [0, 0], now=T0)
+    arm.handle_action(manip(), T0)
+    arm.update_joints([0, 0], [-1.1, 0], now=T0 + 0.02)
+    assert arm.check_joint_safety(T0 + 0.02)[-1]["kind"] == "HOLD"
+    arm.update_joints([0, 0], [0, 0], now=T0 + 0.04)
+    assert arm.tick(T0 + 0.05, 0.05) == []
+    assert arm.status == "HOLD"
