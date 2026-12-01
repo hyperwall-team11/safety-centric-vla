@@ -245,3 +245,23 @@ def test_joint_feedback_is_ordered_by_name_and_rejects_nonfinite_values(arm):
 
     arm.update_joints([0.2, 0.1], names=["j1", "j1"])
     assert arm.q_measured is None
+
+
+def test_joint_limits_require_fresh_feedback_and_hold_on_excess():
+    arm = ArmCore("arm-01", FakePlanner(), "ur5e", max_joint_speed_rad_s=1.0, max_joint_effort_nm=10.0)
+    arm.handle_heartbeat(T0)
+    assert arm.handle_action(manip(pid="unobserved"), T0)[-1]["reason_code"] == "ROBOT_HELD"
+    arm.update_joints([0, 0], [1.0, 0], [10.0, 0], now=T0)
+    assert arm.handle_action(manip(), T0)[-1]["status"] == "MOVING"
+
+    arm.update_joints([0, 0], [0, 0], [-10.1, 0], now=T0 + 0.1)
+    events = arm.tick(T0 + 0.1, 0.1)
+    assert [event["kind"] for event in events] == ["RESULT", "HOLD"]
+    assert events[-1]["triggered_by"] == "RULE_ENGINE"
+    resume = {**manip(pid="blocked-resume"), "action_type": "RESUME"}
+    assert arm.handle_action(resume, T0 + 0.1)[-1]["reason_code"] == "ROBOT_HELD"
+
+    arm.update_joints([0, 0], [0, 0], [1, 1], now=T0 + 0.1)
+    assert arm.handle_action({**resume, "proposal_id": "resume"}, T0 + 0.1)[-1]["success"]
+    assert arm.handle_action(manip(pid="retry"), T0 + 0.1)[-1]["status"] == "MOVING"
+    assert arm.tick(T0 + 0.4, 0.3)[-1]["kind"] == "HOLD"

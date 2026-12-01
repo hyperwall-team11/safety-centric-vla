@@ -25,6 +25,8 @@ MANIPULATIONS = ("PICK", "PLACE")
 DEFAULT_TCP_SPEED = 0.25  # m/s. ISO/TS 15066 협동 운전 권장 범위 안의 보수적 값 (온톨로지 확정 전 잠정값)
 # 그리퍼를 닫은 뒤 브리지의 파지 결과(grasp feedback)를 기다리는 최대 시간. 넘기면 파지 실패로 본다
 GRASP_FEEDBACK_TIMEOUT_S = 1.0
+# 기본 물리 브리지 50 Hz 기준 10회쯤 놓친 상태에서 검사 수치를 재사용하지 않는다.
+JOINT_FEEDBACK_MAX_AGE_S = 0.2
 
 
 class ArmCore(MockRobotCore):
@@ -32,7 +34,8 @@ class ArmCore(MockRobotCore):
     supported = {"MANIPULATE", "STOP", "RESUME"}
 
     def __init__(self, robot_id, planner, robot_model, robot_type="MANIPULATOR", frame_id="world",
-                 max_speed=DEFAULT_TCP_SPEED, base_position=(0.0, 0.0, 0.0)):
+                 max_speed=DEFAULT_TCP_SPEED, base_position=(0.0, 0.0, 0.0), *,
+                 max_joint_speed_rad_s=0.0, max_joint_effort_nm=0.0):
         super().__init__(robot_id, robot_type=robot_type, frame_id=frame_id, max_speed=max_speed,
                          position=base_position)
         self.planner = planner
@@ -41,6 +44,10 @@ class ArmCore(MockRobotCore):
         self.q_measured = None
         self.dq_measured = None  # 관절 속도 rad/s (#96, 관측 보고용)
         self.tau_measured = None  # 관절 토크 N·m (#96, 관측 보고용)
+        self.joint_feedback_at = None
+        self.joint_limits = (max_joint_speed_rad_s, max_joint_effort_nm)
+        if any(not math.isfinite(limit) or limit < 0 for limit in self.joint_limits):
+            raise ValueError("joint limits must be finite and nonnegative")
         self.gripper_closed = False
         self.holding = None  # 들고 있는 object_id
         self.plan = None
@@ -50,8 +57,9 @@ class ArmCore(MockRobotCore):
         self.outbox = [("joints", list(self.q)), ("gripper", False)]
 
     # ---- 피드백 ----
-    def update_joints(self, positions, velocities=None, efforts=None, *, names=None):
+    def update_joints(self, positions, velocities=None, efforts=None, *, names=None, now=None):
         """관절 이름을 기준으로 피드백을 정렬하고 불완전한 값을 미확인으로 둔다."""
+        self.joint_feedback_at = now
         expected = self.planner.joint_names
         if names is None:
             names = expected
@@ -68,6 +76,35 @@ class ArmCore(MockRobotCore):
         self.q_measured = ordered(positions)
         self.dq_measured = ordered(velocities) if self.q_measured is not None else None
         self.tau_measured = ordered(efforts) if self.q_measured is not None else None
+
+    def _joint_limit_blocker(self, now):
+        if not any(self.joint_limits):
+            return None
+        if self.joint_feedback_at is None or not 0 <= now - self.joint_feedback_at <= JOINT_FEEDBACK_MAX_AGE_S:
+            return "최신 관절 피드백 없음"
+        measurements = (("속도", self.dq_measured), ("토크", self.tau_measured))
+        for (label, values), limit in zip(measurements, self.joint_limits):
+            if not limit:
+                continue
+            if values is None:
+                return f"관절 {label} 피드백 없음"
+            for name, value in zip(self.planner.joint_names, values):
+                if abs(value) > limit:
+                    return f"{name} 관절 {label} 한계 초과"
+        return None
+
+    def _on_resume(self, msg, now):
+        if self.status in ("HOLD", "ESTOP"):
+            blocker = self._joint_limit_blocker(now)
+            if blocker:
+                return [self._result(msg.get("proposal_id"), False, ROBOT_HELD, blocker, now)]
+        return super()._on_resume(msg, now)
+
+    def tick(self, now, dt):
+        if self.status == "MOVING" and self._joint_limit_blocker(now):
+            self.updated_at = now
+            return self._remember(self._halt("HOLD", "RULE_ENGINE", now, None))
+        return super().tick(now, dt)
 
     def handle_grasp_feedback(self, held, now):
         """브리지가 알려 준 실제 파지 결과(held: 잡은 물체 이름 또는 None). 적재 상태는 이 값이 기준이다.
@@ -106,6 +143,9 @@ class ArmCore(MockRobotCore):
             return [self._result(pid, False, NO_HEARTBEAT, "검증 서버 하트비트 없음", now)]
         if self.status == "MOVING":
             return [self._result(pid, False, ROBOT_BUSY, "다른 제안 실행 중", now)]
+        blocker = self._joint_limit_blocker(now)
+        if blocker:
+            return [self._result(pid, False, ROBOT_HELD, blocker, now)]
         params = msg.get("parameters") or {}
         manipulation = str(params.get("manipulation", "")).upper()
         object_id = params.get("object_id")

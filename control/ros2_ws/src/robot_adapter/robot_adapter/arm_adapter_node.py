@@ -66,11 +66,14 @@ class ArmAdapterNode(MockAdapterNode):
             frame_id=self.declare_parameter("frame_id", "world").value,
             max_speed=float(self.declare_parameter("max_speed", DEFAULT_TCP_SPEED).value),
             base_position=base,
+            max_joint_speed_rad_s=float(self.declare_parameter("max_joint_speed_rad_s", 0.0).value),
+            max_joint_effort_nm=float(self.declare_parameter("max_joint_effort_nm", 0.0).value),
         )
 
     def _on_joint_states(self, msg: JointState):
         self.core.update_joints(
-            list(msg.position), list(msg.velocity), list(msg.effort), names=list(msg.name),
+            list(msg.position), list(msg.velocity), list(msg.effort),
+            names=list(msg.name), now=time.time(),
         )
 
     def _on_grasp_state(self, msg: String):
