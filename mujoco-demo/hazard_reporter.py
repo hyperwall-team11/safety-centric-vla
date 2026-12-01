@@ -146,6 +146,7 @@ class IntrusionTracker:
         del history[:-self.window]
         self.last_frame[sensor_id] = now
         if in_zone:
+            self.pending_clearance = None
             self.streaks[sensor_id] = self.streaks.get(sensor_id, 0) + 1
             pending = self.observations.setdefault(sensor_id, [])
             pending.extend(observation_ids)
@@ -155,6 +156,7 @@ class IntrusionTracker:
             self.streaks[sensor_id] = 0
             self.observations[sensor_id] = []
             if self.active and self.reported and self._entry_over(now):
+                # Retry with the latest clean frame while the Backend still holds the hazard open.
                 self.pending_clearance = {
                     "hazard_id": self.hazard_id,
                     "observed_at": (
@@ -163,8 +165,6 @@ class IntrusionTracker:
                     "source_sensor_ids": sorted(self.sensor_ids | set(self.last_frame)),
                     "clear_duration_seconds": self.clear_seconds,
                 }
-                self.active = self.reported = False
-                self.hazard_id = self.trigger = None
         if in_zone and self.streaks[sensor_id] >= self.required and not self.active:
             self.active = True
             self.hazard_id = f"hazard-{uuid4()}"
@@ -184,6 +184,8 @@ class IntrusionTracker:
 
     def mark_clearance_reported(self):
         self.pending_clearance = None
+        self.active = self.reported = False
+        self.hazard_id = self.trigger = None
 
 
 def build_hazard(zone_id, robot_ids, trigger, detected_at=None):

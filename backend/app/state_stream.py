@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 from dataclasses import dataclass
 from threading import Lock
+from uuid import uuid4
 
 
 @dataclass(frozen=True)
@@ -17,6 +18,7 @@ class StateBroadcaster:
     def __init__(self) -> None:
         self._lock = Lock()
         self._revision = 0
+        self.stream_id = uuid4().hex
         self._next_subscription_id = 1
         self._subscribers: dict[
             int,

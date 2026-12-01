@@ -205,22 +205,20 @@ class CameraDetector(Node):
         if snapshot is not None:
             self.sender.submit("workers", "workers", snapshot)
 
-    def _report_hazard(self, topic, sensor_id, stamp, people, width, height):
+    def _report_hazard(self, topic, sensor_id, stamp, received_at, people, width, height):
         """Project people to the floor, track KEEP_OUT entries and open a HazardEvent once per entry."""
         camera = self.backend["cameras"][topic]
         positions, in_zone = workers_in_zone(people, width, height, camera, self.hazard["ring"])
         ids = [observation_id(self.run_id, sensor_id, stamp.sec, stamp.nanosec, index)
                for index, point in enumerate(positions) if point["in_zone"]]
-        frame_observed_at = datetime.fromtimestamp(
-            stamp.sec + stamp.nanosec / 1_000_000_000,
-            tz=timezone.utc,
-        )
+        # ROS 헤더는 시뮬레이션 경과 시각일 수 있다. Backend의 최신성 검사는
+        # Sensor·Worker 스냅샷과 같은 프레임 수신 UTC 시각을 사용한다.
         trigger = self.tracker.update(
             sensor_id,
             in_zone,
             time.monotonic(),
             ids,
-            detected_at=frame_observed_at,
+            detected_at=received_at,
         )
         # observation_ids는 이 기록(run_id, sensor_id, stamp)과 같은 키로 만들어 HazardEvent에서 JSONL로 추적된다.
         result = {"ground_positions": positions, "in_keep_out": in_zone, "observation_ids": ids,
@@ -335,14 +333,16 @@ class CameraDetector(Node):
                         f"{stats.topic} is {msg.width}x{msg.height} but calibrated for "
                         f"{calibration['width']}x{calibration['height']}; skipping backend reports")
                 calibration = None
-            if self.hazard is not None and calibration is not None:
-                record["hazard"] = self._report_hazard(stats.topic, sensor_id, stamp, people, msg.width, msg.height)
             if calibration is not None:
+                received_at = parse_utc(frame.received_at_utc)
+                if self.hazard is not None:
+                    record["hazard"] = self._report_hazard(
+                        stats.topic, sensor_id, stamp, received_at, people, msg.width, msg.height
+                    )
                 positions = (record["hazard"]["ground_positions"] if self.hazard is not None else
                              workers_in_zone(people, msg.width, msg.height,
                                              self.backend["cameras"][stats.topic], None)[0])
-                self.fusion.update(stats.topic.strip("/").split("/")[0],
-                                   parse_utc(frame.received_at_utc), positions)
+                self.fusion.update(stats.topic.strip("/").split("/")[0], received_at, positions)
             if self.args.preview_jpeg is not None:
                 write_detection_preview(self.args.preview_jpeg, image, record)
             self.file.write(json.dumps(record, ensure_ascii=False) + "\n")

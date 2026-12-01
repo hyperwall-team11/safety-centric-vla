@@ -108,7 +108,17 @@
 
 WebSocket `WS /ws/state`는 연결 직후와 상태 변경 시 전체 상태 스냅샷을 전송한다. 연속 변경은 200ms 전송 간격 안에서 최신 전체 상태 하나로 합치며, 상태 변경이 없어도 15초마다 같은 형식의 스냅샷을 heartbeat로 전송한다. 이 heartbeat는 상태 구독 연결 유지용이며 ROS 2 안전 heartbeat나 Sensor·Worker 관측 최신성을 대신하지 않는다. WebSocket 경로는 HTTP OpenAPI path·operation 수에 포함하지 않는다.
 
-스냅샷은 `type=STATE_SNAPSHOT`, 단조 증가하는 `revision`, 서버 전송 시각 `observed_at`과 함께 Robot, Sensor, Observation, Worker, PhysicalObject, Zone, TaskOrder, ActionProposal, HazardEvent, SafetyRule 및 최근 ExecutionLog 100건을 포함한다. Worker 관측이 한 번도 없으면 `workers=null`, 관측 결과 작업자가 없으면 `workers=[]`이며, `workers_observed_at`으로 관측 시각을 제공한다. 관측 유효성은 WebSocket 연결 여부가 아니라 기존 `last_frame_at`, `workers_observed_at` 기준으로 판단한다. 전체 ExecutionLog는 `GET /execution-logs`로 조회한다. 현재는 재연결 시 delta 복구 없이 항상 전체 스냅샷을 보낸다.
+스냅샷은 `type=STATE_SNAPSHOT`, 단조 증가하는 `revision`, 서버 전송 시각 `observed_at`과 함께 Robot, Sensor, Observation, Worker, PhysicalObject, Zone, TaskOrder, ActionProposal, HazardEvent, SafetyRule 및 최근 ExecutionLog 100건을 포함한다. Worker 관측이 한 번도 없으면 `workers=null`, 관측 결과 작업자가 없으면 `workers=[]`이며, `workers_observed_at`으로 관측 시각을 제공한다. 관측 유효성은 WebSocket 연결 여부가 아니라 기존 `last_frame_at`, `workers_observed_at` 기준으로 판단한다. 전체 ExecutionLog는 `GET /execution-logs`로 조회한다.
+
+스냅샷의 `stream_id`는 Backend 상태 스트림 인스턴스마다 새로 발급된다.
+재연결 클라이언트는 마지막으로 처리한 revision과 스트림 식별자를 `since_revision`,
+`since_stream_id`로 보낸다. 두 값이 모두 현재 스냅샷과 일치하면 `RESUMED`를 반환한다.
+revision이 다르거나 스트림 식별자가 누락·변경되면 `FULL_RESYNC` 전체 스냅샷을 반환한다.
+revision 쿼리가 없으면 `INITIAL`, 상태 변경은 `LIVE`,
+15초 주기 전송은 `HEARTBEAT`다. 첫 응답의 `resume_from_revision`에는 클라이언트 값을 다시
+포함하고 이후 전송에서는 null이다. 잘못된 값은 WebSocket code `4400`으로 닫는다. 현재 계약은
+필드별 delta를 전송하지 않고 revision 불연속을 전체 스냅샷으로 복구하여 누락 상태 추정을
+피한다.
 
 ## 3. 데이터 계약
 
@@ -270,6 +280,14 @@ VLA Provider 추론은 위험 이벤트·Worker 관측·Robot 상태 갱신을 �
 `store=false`이고 모델은 행동 필드만 생성한다. Backend 소유 ID와 상태는 신뢰된 문맥에서
 주입하며 모델 응답도 기존 VLA 문맥 검증과 안전 평가를 우회하지 않는다. 기본값
 `rule-based`는 외부 API를 호출하지 않는 기존 동작이다.
+
+OpenAI Structured Outputs는 행동 후보의 구조만 강제한다. 목적지·좌표계는 모델 출력 뒤
+TaskOrder·Robot 문맥과 대조하며 불일치하면 저장하지 않는다. 생성 요청의 `speed_limit`은
+Provider가 안전 상한으로 낮추지 않고 후보값으로 그대로 전달한다. 따라서 기본 상한
+`0.4 m/s`, Robot 상한 또는 Zone 상한을 넘는 후보도 생성될 수 있으며, 이는 후속
+`rule-speed-limit` 평가에서 `REJECTED`가 된다. `speed_limit`을 생략했을 때만 후보 기본값
+`0.4 m/s`를 사용한다. 이 분리는 모델 출력과 Safety Gate의 책임을 명확히 하고 속도 초과
+차단 시나리오를 Provider 종류와 무관하게 재현한다.
 
 `GET /task-orders/{task_id}/action-proposals`는 해당 TaskOrder의 Proposal만 배열로 반환한다.
 
@@ -533,7 +551,7 @@ Closed-Loop Worker는 활성화 시 위 단계를 `생성 → 평가 → 실행 
 | 규칙 SR-01~06 | 속도·구역·거리·위험·상태·센서 공백 | SR-01 기본 0.4m/s·Robot·Zone 상한, 로봇 상태·adapter·관련 CRITICAL 위험 구현. KEEP_OUT 경로 검사를 구현하고 거리·센서 공백은 관측 안전 검사 활성화 시 적용 |
 | E-Stop | ROS 2 latched 전용 경로 | 실행 재검증·관련 `CRITICAL` 위험·운영자 API가 전역 `/safety/estop`을 발행. 운영자 상태 영속화, OPERATOR 권한, Robot ESTOP·Task HELD·감사 로그 구현. 로봇별 정지는 미구현 |
 | 어댑터 실행 결과 | ROS 2 result 토픽으로 완료·실패 보고 | 로봇별 ROS 2 결과 토픽 구독, HTTP 결과 전달, 상태 전이, 멱등 감사 로그 및 MOVE_TO E2E 검증 구현 |
-| 상태 구독 | WebSocket `/ws/state` | 전체 상태 스냅샷 구독과 15초 heartbeat 구현, delta 복구는 미구현 |
+| 상태 구독 | WebSocket `/ws/state` | 전체 상태 스냅샷, 15초 heartbeat, `since_revision` 재연결 판정과 불연속 전체 재동기화 구현. 필드별 delta 대신 Fail-Closed 전체 복구 사용 |
 | 영속 저장 | Redis 또는 ROS 2 상태 연동 | 인메모리 기본, Redis 스냅샷·분산 잠금 선택 가능 |
 | 판정 시간 | `evaluated_in_ms` 기록 | 평가·실행 직전 재평가 로그에 구현 |
 | Observation 등록 | CV가 Observation을 제출하고 ONT가 병합해 HazardEvent 생성 | 저장·조회, Sensor 검증, Zone 매핑, 1.0초·1.5m 병합, OR/Fail-Closed `WORKER_INTRUSION` 생성 구현. 기존 CV 직접 Hazard 등록도 호환 유지 |
