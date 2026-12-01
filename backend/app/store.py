@@ -83,6 +83,7 @@ def _initialize_empty_state(target: Any) -> None:
     target.observations: dict[str, Observation] = {}
     target.workers: list[Worker] | None = None
     target.workers_observed_at: datetime | None = None
+    target.worker_velocities: dict[str, list[float]] = {}
     target.zones: dict[str, Zone] = {}
     target.objects: dict[str, PhysicalObject] = {}
     target.tasks: dict[str, TaskOrder] = {}
@@ -122,6 +123,7 @@ def _serialize_state(source: Any) -> dict[str, Any]:
         "workers": (
             None if source.workers is None else [_dump_model(value) for value in source.workers]
         ),
+        "worker_velocities": source.worker_velocities,
         "workers_observed_at": (
             source.workers_observed_at.isoformat()
             if source.workers_observed_at is not None
@@ -190,6 +192,7 @@ def _restore_state(target: Any, snapshot: dict[str, Any]) -> None:
     target.workers = (
         None if workers is None else [Worker.model_validate(value) for value in workers]
     )
+    target.worker_velocities = snapshot.get("worker_velocities", {})
     observed_at = snapshot["workers_observed_at"]
     target.workers_observed_at = (
         datetime.fromisoformat(observed_at) if observed_at is not None else None
