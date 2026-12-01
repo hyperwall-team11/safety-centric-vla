@@ -124,7 +124,7 @@ def register_hazard_zone(
         "/zones",
         {
             "zone_id": zone_id,
-            "zone_type": "WORK",
+            "zone_type": "KEEP_OUT",
             "geometry": {
                 "type": "polygon",
                 "points": [[-1, -1], [1, -1], [1, 1], [-1, 1]],
@@ -219,7 +219,6 @@ def run_hazard_scenario(
     zone_id = "e2e-hazard-zone"
     sensor_id = "e2e-cctv"
     register_robot(client, robot_id, frame_id, control_adapter)
-    register_hazard_zone(client, zone_id, frame_id)
 
     task = client.post(
         "/task-orders/from-natural-language",
@@ -263,6 +262,9 @@ def run_hazard_scenario(
             f"{active_proposal.get('status')}"
         )
 
+    # 사전에 KEEP_OUT을 등록하면 Guardrail이 정상 이동을 차단한다. 이동이 실행 중인
+    # 상태에서 새로 확인된 위험 구역과 CCTV 관측을 등록해 실제 정지 경로를 검증한다.
+    register_hazard_zone(client, zone_id, frame_id)
     started_at = clock()
     observed_at = datetime.now(timezone.utc).isoformat()
     register_hazard_sensor(client, sensor_id, zone_id, frame_id, observed_at)
