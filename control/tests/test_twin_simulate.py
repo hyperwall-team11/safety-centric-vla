@@ -258,3 +258,25 @@ def test_worker_velocity_at_planar_speed_limit_is_accepted():
     motion = ts.WorkerMotion(model, state["workers"], "2026-11-06T00:00:00Z")
 
     assert motion.workers[0]["velocity"] == (-ts.WORKER_MAX_SPEED_MPS, 0.0)
+
+
+@pytest.mark.parametrize("at,horizon,error_m", [
+    (2.0, 1.0, 0.0),
+    (4.5, 1.0, 0.3),
+])
+def test_worker_forecast_error_against_scripted_mujoco_route(at, horizon, error_m):
+    """MuJoCo ①의 미래 위치는 평가에만 사용한다. 진행 중·정지 진입을 각각 재현한다."""
+    from scenario import WorkerScript
+
+    truth = WorkerScript(waypoints=[(0.0, 0.0, 0.0), (3.0, 0.0, 2.0)])
+    previous = truth.position(at - 0.5)[:2]
+    latest = truth.position(at)[:2]
+    vx, vy = [(new - old) / 0.5 for old, new in zip(previous, latest)]
+    body = _with_velocity(req(workers=(("worker-01", *latest),),
+                              observed_at="2026-11-06T00:00:00Z"), (vx, vy, 0.0))
+    state = body["state"]
+    model, data = ts.build_twin(state)
+    motion = ts.WorkerMotion(model, state["workers"], body["snapshot_at"])
+    motion.apply(data, horizon)
+    predicted, = motion.positions(data)
+    assert math.dist(predicted, truth.position(at + horizon)[:2]) == pytest.approx(error_m, abs=1e-6)
