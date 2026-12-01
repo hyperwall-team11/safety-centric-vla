@@ -92,6 +92,8 @@ def _initialize_empty_state(target: Any) -> None:
     target.proposals: dict[str, ActionProposal] = {}
     target.proposal_idempotency: dict[tuple[str, str], tuple[str, str]] = {}
     target.proposal_results: dict[str, AdapterResultReport] = {}
+    # CTL에서 수신했지만 Backend 결과 API에 아직 반영하지 못한 최종 결과.
+    target.pending_ctl_results: dict[str, AdapterResultReport] = {}
     target.proposal_acks: dict[str, AdapterAckRecord] = {}
     target.hazards: dict[str, HazardEvent] = {}
     target.hazard_clearances: dict[str, HazardClearanceEvidence] = {}
@@ -150,6 +152,9 @@ def _serialize_state(source: Any) -> dict[str, Any]:
         ],
         "proposal_results": {
             key: _dump_model(value) for key, value in source.proposal_results.items()
+        },
+        "pending_ctl_results": {
+            key: _dump_model(value) for key, value in source.pending_ctl_results.items()
         },
         "proposal_acks": {
             key: _dump_model(value) for key, value in source.proposal_acks.items()
@@ -227,6 +232,10 @@ def _restore_state(target: Any, snapshot: dict[str, Any]) -> None:
     target.proposal_results = {
         key: AdapterResultReport.model_validate(value)
         for key, value in snapshot["proposal_results"].items()
+    }
+    target.pending_ctl_results = {
+        key: AdapterResultReport.model_validate(value)
+        for key, value in snapshot.get("pending_ctl_results", {}).items()
     }
     target.proposal_acks = {
         key: AdapterAckRecord.model_validate(value)
