@@ -9,7 +9,7 @@ npm run dev          # http://localhost:5173, /api → http://127.0.0.1:8000 프
 npm run build        # 타입 검사 + 빌드
 ```
 
-CCTV 영상은 `control`에서 `pixi run bridge`와 `pixi run cctv-stream`을 띄우면 현장 화면에 나옵니다(개발 서버가 `/cctv`를 `127.0.0.1:8081`로 프록시, 다르면 `VITE_CCTV_URL`). 스트림이 없으면 "영상 없음"을 보여 주고 5초마다 다시 연결합니다.
+창고 CCTV 영상은 `control`에서 `pixi run cctv-stream`을 실행하면 현장 화면에 나옵니다. [창고 시연 사전 준비](../docs/warehouse-presentation.md)를 먼저 완료하세요. 프론트는 `/cctv/cameras`에 등록된 카메라를 전부 표시하며 최신 프레임을 1초마다 확인합니다. 개발 서버는 `/cctv`를 `127.0.0.1:8081`로 프록시합니다. CCTV 서버 주소가 다르면 `VITE_CCTV_URL`을 지정하세요. 창고 Backend와 함께 보려면 `VITE_BACKEND_URL=http://127.0.0.1:8017 npm run dev`를 실행하세요.
 
 현장 지도는 Backend의 Robot·Zone·Worker(온톨로지 상태) 위에, 같은 노드의 `GET /cctv/scene`으로 받은 **시뮬레이션 정답** 레이어(작업대, 주변 설비, CCTV 위치·시야, 로봇 실제 위치, 작업자 전원)를 겹쳐 그립니다. 범례의 체크박스로 끌 수 있고, Backend에 없는 구역은 "(미등록)" 점선으로 표시하고, 좌표계(`frame_id`)가 시뮬레이션(`world`)과 다른 항목은 비교하지 않고 범례에 한 줄로 알립니다. 지도 범위는 표시할 대상에 맞춰 자동으로 정합니다.
 
@@ -27,7 +27,7 @@ Backend 주소가 다르면 `VITE_BACKEND_URL=http://host:8000 npm run dev`. Bac
 | `/` | 대시보드 | 조치 필요 대기열(CRITICAL·WARNING 위험 → 정지 로봇 → 실행·검증 대기·거절 제안, 항목에서 바로 해제·검증·실행) → 현장 지도(열린 위험 구역 표시) → 요약 카드·목록. 대기열·목록·지도 중 하나를 고르면 같은 로봇·구역을 함께 강조 | `GET /robots`, `/zones`, `/task-orders`, `/task-orders/{id}/action-proposals`, `/execution-logs`, `/hazards` |
 | `/proposals`, `/proposals/:taskId` | 행동 제안 | 제안별 규칙 결과(위반 먼저, 해결 방법·속도 낮춰 재제안) → 승인 시 [실행]. 고른 제안의 경로·위반 위치를 지도에 표시 | `POST /action-proposals/{id}/evaluate`, `/execute`, `GET /execution-logs` |
 | `/hazards` | 위험 모니터링 | CRITICAL·WARNING 목록 → CV 안전 확인 상태 → 관리자 해제 | `GET /hazards`, `POST /hazards/{id}/resolve` |
-| `/site` | 현장·작업 요청 | 현장 지도·CCTV(cctv_1·2 실시간 MJPEG) 아래에서 바로 작업 요청: 지도에서 로봇·구역 클릭(명령 자동 작성) 또는 자연어 입력 → 해석 미리보기 → 작업·행동 제안 생성 → 같은 화면에서 안전 검증·실행. 계획 경로와 위반 구역·작업자를 지도에 표시. `/tasks/new`는 여기로 이동 | `POST /task-orders/preview`, `/task-orders/from-natural-language`, `/task-orders/{id}/action-proposals`, `GET /zones`, `/robots`, `/workers/snapshot`, CCTV `GET /cctv/stream/{sensor_id}` |
+| `/site` | 현장·작업 요청 | 현장 지도·CCTV(서버에 등록된 전체 카메라) 아래에서 바로 작업 요청: 지도에서 로봇·구역 클릭(명령 자동 작성) 또는 자연어 입력 → 해석 미리보기 → 작업·행동 제안 생성 → 같은 화면에서 안전 검증·실행. 계획 경로와 위반 구역·작업자를 지도에 표시. `/tasks/new`는 여기로 이동 | `POST /task-orders/preview`, `/task-orders/from-natural-language`, `/task-orders/{id}/action-proposals`, `GET /zones`, `/robots`, `/workers/snapshot`, CCTV `GET /cctv/cameras`, `GET /cctv/snapshot/{sensor_id}` |
 | `/estop` | 비상정지·복귀 | 전체 비상정지 → CV 안전 확인 → 관리자 위험·정지 신호 해제 → RESUME 제안 → 검증·실행 | `GET/POST /safety/estop`, `POST /safety/estop/release`, `POST /task-orders/{id}/resume-proposal`, `GET /robots`, `/task-orders?status=HELD`, `/execution-logs` |
 | `/logs` | 판단 이력 | ExecutionLog 타임라인 | `GET /execution-logs` |
 
