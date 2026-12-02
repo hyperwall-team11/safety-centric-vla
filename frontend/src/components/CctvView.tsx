@@ -1,9 +1,10 @@
 import { useEffect, useState } from "react";
 
-// control/ros2_ws/src/mujoco_bridge/mujoco_bridge/cctv_stream.py가 내보내는 MJPEG.
+// CCTV 서버의 최신 JPEG를 조회한다. 카메라마다 MJPEG 연결을 열면
+// 여섯 대가 브라우저의 HTTP/1.1 연결을 모두 점유할 수 있다.
 // 개발 서버는 /cctv를 cctv_stream(기본 127.0.0.1:8081)으로 프록시한다(vite.config.ts).
 const CCTV_BASE = import.meta.env.VITE_CCTV_BASE ?? "/cctv";
-const RETRY_MS = 5000;
+const CAMERA_POLL_MS = 1000;
 // 마지막 프레임이 이보다 오래되면 "신호 끊김"으로 본다(원본 15Hz 기준 넉넉히).
 const STALE_SEC = 3;
 
@@ -13,7 +14,7 @@ type State = "connecting" | "live" | "stale" | "offline";
 /** 연결이 잠시 끊겨도 마지막으로 확인한 카메라 목록을 유지한다. */
 function useCameraStatus() {
   const [cameras, setCameras] = useState<CameraInfo[]>([]);
-  const [reachable, setReachable] = useState(false);
+  const [reachable, setReachable] = useState<boolean>();
   useEffect(() => {
     let alive = true;
     const load = () => fetch(`${CCTV_BASE}/cameras`)
@@ -25,36 +26,31 @@ function useCameraStatus() {
       })
       .catch(() => alive && setReachable(false));
     load();
-    const t = window.setInterval(load, 2000);
+    const t = window.setInterval(load, CAMERA_POLL_MS);
     return () => { alive = false; window.clearInterval(t); };
   }, []);
   return { cameras, reachable };
 }
 
 function CameraTile({ sensorId, info, reachable }: { sensorId: string; info: CameraInfo; reachable: boolean }) {
-  const [attempt, setAttempt] = useState(0);
-  const [failed, setFailed] = useState(false);
-  const [loaded, setLoaded] = useState(false);
-
-  // 스트림이 끊기면 잠시 뒤 다시 연결한다.
-  useEffect(() => {
-    if (!failed) return;
-    const t = window.setTimeout(() => { setFailed(false); setLoaded(false); setAttempt((a) => a + 1); }, RETRY_MS);
-    return () => window.clearTimeout(t);
-  }, [failed]);
-
-  const age = info.last_frame_at ? Date.now() / 1000 - info.last_frame_at : undefined;
+  const [imageState, setImageState] = useState<{ url: string; loaded: boolean }>();
+  const frameTime = info.last_frame_at;
+  const snapshotUrl = frameTime === null ? undefined
+    : `${CCTV_BASE}/snapshot/${encodeURIComponent(sensorId)}?frame=${frameTime}`;
+  const age = frameTime === null ? undefined : Date.now() / 1000 - frameTime;
+  const failed = imageState?.url === snapshotUrl && imageState?.loaded === false;
   const state: State = !reachable || failed ? "offline"
     : age === undefined ? "connecting"
     : age > STALE_SEC ? "stale"
-    : loaded ? "live" : "connecting";
+    : imageState?.loaded ? "live" : "connecting";
   const label = { live: "LIVE", connecting: "연결 중", stale: "신호 끊김", offline: "영상 없음" }[state];
 
   return (
     <figure className="cctv-tile" data-state={state}>
-      {reachable && !failed && (
-        <img key={attempt} src={`${CCTV_BASE}/stream/${encodeURIComponent(sensorId)}?n=${attempt}`} alt={`${sensorId} 실시간 영상`}
-             onLoad={() => setLoaded(true)} onError={() => setFailed(true)} />
+      {reachable && snapshotUrl && (
+        <img src={snapshotUrl} alt={`${sensorId} 실시간 영상`}
+             onLoad={() => setImageState({ url: snapshotUrl, loaded: true })}
+             onError={() => setImageState({ url: snapshotUrl, loaded: false })} />
       )}
       {state !== "live" && (
         <div className="cctv-empty">
@@ -70,6 +66,7 @@ function CameraTile({ sensorId, info, reachable }: { sensorId: string; info: Cam
 
 export function CctvView() {
   const { cameras, reachable } = useCameraStatus();
+  if (reachable === undefined) return <p>CCTV 목록을 불러오는 중입니다.</p>;
   if (cameras.length === 0) {
     return reachable
       ? <p>CCTV 서버에 등록된 카메라가 없습니다.</p>
