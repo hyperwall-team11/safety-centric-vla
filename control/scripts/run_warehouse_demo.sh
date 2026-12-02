@@ -91,7 +91,9 @@ wait_until "$latest_pid" bridge 35 test -s "$LOG/data/scene.json"
 
 spawn adapter "$PYTHON" -c 'from robot_adapter.amr_adapter_node import main; main()' --ros-args -p robot_id:=amr-01
 spawn renderer node "$RENDER/render.mjs" --ros --data "$LOG/data"
-spawn video "$PYTHON" -m mujoco_bridge.cctv_stream --ros-args -p show_sim_clock:=true
+spawn video "$PYTHON" -m mujoco_bridge.cctv_stream --ros-args \
+  -p show_sim_clock:=true -p "scene_xml:=$CONTROL/mujoco/models/warehouse_scene.xml" \
+  -p scene_robot_id:=amr-01 -p odom_topic:=/amr_01/odom
 spawn screen "$PYTHON" "$DEMO" serve --directory "$LOG"
 spawn detector "$PYTHON" "$ROOT/mujoco-demo/ros_camera_detect.py" \
   --topic /cctv_2/image_raw --detector rtdetr --device "${WAREHOUSE_CV_DEVICE:-cpu}" \
