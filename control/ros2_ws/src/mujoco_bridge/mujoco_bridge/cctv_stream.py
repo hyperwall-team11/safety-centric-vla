@@ -203,7 +203,8 @@ def main():
     scene_robot_id = node.declare_parameter("scene_robot_id", "robot-01").value
     odom_topic = node.declare_parameter("odom_topic", "/odom").value
     show_sim_clock = node.declare_parameter("show_sim_clock", False).value
-    store = FrameStore(dict(DEFAULT_CAMERAS))
+    camera_ids = node.declare_parameter("camera_ids", list(DEFAULT_CAMERAS)).value
+    store = FrameStore({sensor_id: DEFAULT_CAMERAS[sensor_id] for sensor_id in camera_ids})
     names = {"cctv_1": "CCTV 01", "cctv_2": "CCTV 02", "cctv_3": "CCTV 03", "cctv_4": "CCTV 04", "cctv_5": "CCTV 05", "amr_camera": "AMR CAM"}
 
     def on_image(sensor_id: str, msg: Image) -> None:
@@ -217,7 +218,7 @@ def main():
             return
         store.put(sensor_id, jpeg, msg.width, msg.height, (stamp.sec, stamp.nanosec))
 
-    for sensor_id, topic in DEFAULT_CAMERAS.items():
+    for sensor_id, topic in store.topics.items():
         node.create_subscription(Image, topic, lambda m, s=sensor_id: on_image(s, m), qos_profile_sensor_data)
 
     scene = None
@@ -241,7 +242,7 @@ def main():
 
     stop = threading.Event()
     server = serve(store, host, port, stop, scene)
-    node.get_logger().info(f"CCTV 스트림: http://{host}:{port}/stream/<sensor_id> ({', '.join(DEFAULT_CAMERAS)})")
+    node.get_logger().info(f"CCTV 스트림: http://{host}:{port}/stream/<sensor_id> ({', '.join(store.topics)})")
     try:
         rclpy.spin(node)
     except KeyboardInterrupt:

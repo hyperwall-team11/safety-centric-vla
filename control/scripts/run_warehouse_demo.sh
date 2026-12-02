@@ -97,7 +97,8 @@ spawn adapter "$PYTHON" -c 'from robot_adapter.amr_adapter_node import main; mai
 spawn renderer node "$RENDER/render.mjs" --ros --data "$LOG/data"
 spawn video "$PYTHON" -m mujoco_bridge.cctv_stream --ros-args \
   -p show_sim_clock:=true -p "scene_xml:=$CONTROL/mujoco/models/warehouse_scene.xml" \
-  -p scene_robot_id:=amr-01 -p odom_topic:=/amr_01/odom
+  -p scene_robot_id:=amr-01 -p odom_topic:=/amr_01/odom \
+  -p 'camera_ids:=[cctv_1,cctv_2,cctv_3,cctv_4,cctv_5,amr_camera]'
 spawn screen "$PYTHON" "$DEMO" serve --directory "$LOG"
 spawn detector "$PYTHON" "$ROOT/mujoco-demo/ros_camera_detect.py" \
   --topic /cctv_2/image_raw --detector rtdetr --device "${WAREHOUSE_CV_DEVICE:-cpu}" \
