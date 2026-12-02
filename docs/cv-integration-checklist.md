@@ -56,6 +56,13 @@
 
 작업 중 최신 CTL 기반을 받아 기존 CTL 테스트 36개도 통과했습니다. `control/mujoco/scenario.py --snapshot control/outputs/snapshots`로 실제 팀 장면의 `cctv_1.png`, `cctv_2.png`, `head_camera.png`를 생성했습니다. 이 정지 이미지 생성은 ROS 2 발행 또는 GPU 추론 시험을 대신하지 않습니다.
 
+## 현재 통합 상태 (2026-12-02)
+
+- [#48](https://github.com/hyperwall-team11/safety-centric-vla/issues/48)의 Observation 제출 경로는 [PR #141](https://github.com/hyperwall-team11/safety-centric-vla/pull/141)에서 구현했습니다. CV·Sensor가 `POST /observations`로 원본을 제출하면 Backend가 구역을 결정하고 ONT 융합 규칙으로 HazardEvent를 생성합니다. 기존 CV 직접 등록은 호환 경로로 유지합니다.
+- [#34](https://github.com/hyperwall-team11/safety-centric-vla/issues/34)의 다중 CCTV는 금지구역에서 한 대만 작업자를 관측해도 CRITICAL을 생성합니다. 확정된 스키마 값인 발생 시각 차 1.0초와 거리 1.5m를 사용합니다. 확인 시간이 지난 카메라는 누락 목록에 포함하며, 기존 위험과 관측 이력은 유지합니다.
+- [#64](https://github.com/hyperwall-team11/safety-centric-vla/issues/64)의 Sensor·Worker 전송은 [PR #78](https://github.com/hyperwall-team11/safety-centric-vla/pull/78)에 반영됐습니다. Apple Silicon CPU에서 실행한 창고 리허설과 GPU 환경에서의 HazardEvent 등록 검증은 별도 항목입니다.
+- [#63](https://github.com/hyperwall-team11/safety-centric-vla/issues/63)의 도구는 [PR #79](https://github.com/hyperwall-team11/safety-centric-vla/pull/79)와 [PR #80](https://github.com/hyperwall-team11/safety-centric-vla/pull/80)에 반영됐습니다. 논문 수치 갱신에는 지정한 렌더 원본과 Florence-2·RT-DETR 결과가 필요합니다.
+
 ## 발표용 창고 낙상 확인
 
 CV 담당 범위는 CCTV 04 영상의 Florence-2 VLM 추론, 낙상자 위치 확인, 위험 이벤트 등록입니다.
