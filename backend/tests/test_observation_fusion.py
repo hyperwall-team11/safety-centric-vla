@@ -167,7 +167,7 @@ def test_second_cctv_merges_within_schema_time_and_distance() -> None:
     second = observation(
         observation_id="obs-02",
         sensor_id="cctv-02",
-        x=2.4,
+        x=2.5,
         timestamp=NOW + timedelta(seconds=1),
         confidence=0.95,
     )
