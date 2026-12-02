@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import threading
+from contextlib import asynccontextmanager
 from datetime import timedelta
 from enum import Enum
 from hashlib import sha256
@@ -123,10 +124,20 @@ from .vla_output import (
 )
 
 
+@asynccontextmanager
+async def lifespan(_: FastAPI):
+    start_action_dispatcher()
+    try:
+        yield
+    finally:
+        stop_action_dispatcher()
+
+
 app = FastAPI(
     title="Safety-Centric VLA Ontology API",
     version="0.2.0",
     description="TaskOrder 변환과 최소 Action 안전 검증을 제공하는 MVP API",
+    lifespan=lifespan,
 )
 app.state.token_authenticator = TokenAuthenticator.from_environment()
 CONSOLE_DIR = Path(__file__).resolve().parent / "static" / "console"
@@ -767,7 +778,6 @@ if hasattr(action_dispatcher, "ack_event_handler"):
     action_dispatcher.ack_event_handler = apply_ctl_ack_event
 
 
-@app.on_event("startup")
 def start_action_dispatcher() -> None:
     action_dispatcher.start()
     store.start_change_notifications(state_broadcaster.publish)
@@ -776,7 +786,6 @@ def start_action_dispatcher() -> None:
     closed_loop_executor.start()
 
 
-@app.on_event("shutdown")
 def stop_action_dispatcher() -> None:
     closed_loop_executor.stop()
     store.stop_change_notifications()
