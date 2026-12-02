@@ -201,6 +201,45 @@ def test_second_cctv_merges_within_schema_time_and_distance() -> None:
     assert merged.missing_sensor_ids == ()
 
 
+def test_camera_evidence_expires_without_suppressing_the_active_hazard() -> None:
+    keep_out = zone("keep-out", "KEEP_OUT", [[0, 0], [3, 0], [3, 3], [0, 3]])
+    cameras = {
+        sensor_id: sensor(sensor_id=sensor_id, covered_zone_ids=["keep-out"])
+        for sensor_id in ("cctv-01", "cctv-02")
+    }
+    detections = (
+        observation(),
+        observation(observation_id="obs-02", sensor_id="cctv-02",
+                    timestamp=NOW + timedelta(seconds=1)),
+        observation(observation_id="obs-03", sensor_id="cctv-02",
+                    timestamp=NOW + timedelta(seconds=1, microseconds=1)),
+    )
+    observations = {}
+    hazards = {}
+    results = []
+    for detected in detections:
+        observations[detected.observation_id] = detected
+        results.append(fuse_observation(
+            detected,
+            cameras[detected.sensor_id],
+            sensors=cameras.values(),
+            robots=[],
+            zones=[keep_out],
+            observations=observations,
+            hazards=hazards,
+        ))
+
+    assert results[0].missing_sensor_ids == ("cctv-02",)
+    assert results[1].missing_sensor_ids == ()
+    assert results[2].missing_sensor_ids == ("cctv-01",)
+    assert results[2].status == FusionStatus.MERGED
+    assert len(hazards) == 1
+    hazard = results[2].hazard
+    assert hazard is not None
+    assert hazard.severity == "CRITICAL"
+    assert hazard.source_observation_ids == ["obs-01", "obs-02", "obs-03"]
+
+
 def test_world_detections_outside_distance_create_separate_hazards() -> None:
     keep_out = zone("keep-out", "KEEP_OUT", [[0, 0], [5, 0], [5, 5], [0, 5]])
     camera = sensor(covered_zone_ids=["keep-out"])
