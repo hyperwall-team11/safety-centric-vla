@@ -219,6 +219,8 @@ CV가 Florence-2 VLM 추론, 위치 확인, 작업자 위험 이벤트 생성을
 
 `fall_vlm.py`는 서로 다른 ROS stamp의 CCTV 04 프레임에서, 카메라 보정값으로 잘라낸 후방 작업 통로를 Florence-2에 입력합니다. 바닥에 누운 작업자를 대상으로 구문 접지를 수행하고, CCTV 04에서 가로로 누운 검출과 해당 바닥 구역 안의 위치를 확인합니다. 5장 중 2장 이상에서 확인되면 기존 Backend 위험 API를 사용해 작업자 낙상 경고를 등록합니다.
 
+사람 판정은 구문 접지 라벨의 단어 단위로 합니다(`person`, `worker`, `man`, `woman`, `human` 등). 부분 문자열로 찾으면 `manipulator`(로봇 팔) 같은 라벨도 사람으로 세어, 구역 안에 가로로 길게 잡힌 로봇 팔을 낙상자로 볼 수 있었습니다.
+
 기본 모델은 `florence-community/Florence-2-base`이며, `WAREHOUSE_FALL_MODEL`에 캐시된 로컬 폴더를 지정할 수 있습니다. 제품 구역과 카메라에 맞춘 발표용 검증입니다. 화면 조작과 증거 기록은 [창고 시연](../docs/warehouse-presentation.md)에 있습니다.
 
 ### 낙상자 점검 정확도 측정
