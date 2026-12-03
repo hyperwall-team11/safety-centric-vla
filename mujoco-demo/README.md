@@ -114,9 +114,13 @@ python ros_camera_detect.py --topic /cctv_1/image_raw --topic /cctv_2/image_raw 
 # 시나리오 장면의 CCTV 2대 보정 파일 (저장소에 cameras/scenario_cctv.json으로 포함)
 python camera_calib.py --scene ../control/mujoco/models/scenario_scene.xml \
   --camera cctv_1 --camera cctv_2 --output cameras/scenario_cctv.json
+
+# 공장 장면(plant_scene.xml, pixi run bridge-threejs-plant)의 CCTV 2대 (cameras/plant_cctv.json으로 포함)
+python camera_calib.py --scene ../control/mujoco/models/plant_scene.xml \
+  --camera cctv_1 --camera cctv_2 --output cameras/plant_cctv.json
 ```
 
-`scenario_scene.xml`의 CCTV 위치·방향·화각이 바뀌면 위 명령으로 파일을 다시 만들어 커밋합니다. 파일의 `source`에는 저장소 기준 장면 경로가 들어가며, `tests/test_camera_calib.py`가 커밋된 파일과 장면이 같은지 확인합니다(mujoco가 있을 때).
+`scenario_scene.xml`이나 `plant_scene.xml`의 CCTV 위치·방향·화각이 바뀌면 위 명령으로 파일을 다시 만들어 커밋합니다. 공장 장면으로 CV 노드를 돌릴 때는 `--camera-calib cameras/plant_cctv.json`을 줍니다. 주지 않으면 `--scene` 기본값인 시나리오 장면 카메라로 투영해 작업자 위치가 틀립니다. 파일의 `source`에는 저장소 기준 장면 경로가 들어가며, `tests/test_camera_calib.py`가 커밋된 파일과 장면이 같은지 확인합니다(mujoco가 있을 때).
 
 ```json
 {"version": 1, "cameras": [{
