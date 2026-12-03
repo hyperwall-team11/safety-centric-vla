@@ -1,0 +1,70 @@
+{
+  "version": 1,
+  "source": "control/mujoco/models/plant_scene.xml",
+  "cameras": [
+    {
+      "sensor_id": "cctv_1",
+      "topic": "/cctv_1/image_raw",
+      "width": 640,
+      "height": 480,
+      "position_m": [
+        2.0,
+        -8.5,
+        6.5
+      ],
+      "rotation_cam_to_world": [
+        [
+          0.9956001436530537,
+          -0.05506068332290927,
+          0.07582001787149113
+        ],
+        [
+          0.09370354293205212,
+          0.585019760305911,
+          -0.8055876898845933
+        ],
+        [
+          -0.0,
+          0.809147824073963,
+          0.5876051385040563
+        ]
+      ],
+      "rotation_convention": "mujoco_camera",
+      "world_frame": "mujoco_z_up",
+      "fovy_deg": 60.0,
+      "ground_plane_z_m": 0.0
+    },
+    {
+      "sensor_id": "cctv_2",
+      "topic": "/cctv_2/image_raw",
+      "width": 640,
+      "height": 480,
+      "position_m": [
+        8.5,
+        5.0,
+        6.0
+      ],
+      "rotation_cam_to_world": [
+        [
+          -0.5650890057024817,
+          -0.446800745271757,
+          0.6935730024004562
+        ],
+        [
+          0.8250299483256233,
+          -0.3060279077203815,
+          0.47505000164414807
+        ],
+        [
+          0.0,
+          0.8406640314185496,
+          0.5415570018743289
+        ]
+      ],
+      "rotation_convention": "mujoco_camera",
+      "world_frame": "mujoco_z_up",
+      "fovy_deg": 60.0,
+      "ground_plane_z_m": 0.0
+    }
+  ]
+}
