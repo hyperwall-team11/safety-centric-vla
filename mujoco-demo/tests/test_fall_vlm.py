@@ -8,7 +8,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from PIL import Image
 
-from fall_vlm import LYING_ASPECT_RATIO, analyze, fallen_workers, project_point, zone_crop
+from fall_vlm import LYING_ASPECT_RATIO, analyze, fallen_workers, is_person_label, project_point, zone_crop
 
 # 4 m 위에서 바닥을 내려다보는 카메라. 영상 중심이 월드 원점이다.
 CAMERA = {"width": 640, "height": 480, "pos": [0, 0, 4], "fovy": 60,
@@ -56,6 +56,20 @@ class FallenWorkerTests(unittest.TestCase):
         lying = (275, 227, 360, 251)
         result = found(["A Worker", "HUMAN", "forklift"], [lying, lying, lying])
         self.assertEqual([item["label"] for item in result], ["A Worker", "HUMAN"])
+
+    def test_robot_arm_and_other_words_containing_man_are_not_people(self):
+        lying = (275, 227, 360, 251)
+        labels = ["robot manipulator", "Mannequin", "manual cart", "A woman", "two men"]
+        result = found(labels, [lying] * len(labels))
+        self.assertEqual([item["label"] for item in result], ["A woman", "two men"])
+
+    def test_person_label_matches_whole_words_only(self):
+        for label in ("A person", "a worker in a vest", "HUMAN", "a man lying on the floor"):
+            with self.subTest(label=label):
+                self.assertTrue(is_person_label(label))
+        for label in ("manipulator", "humanoid robot", "workstation", "an orange safety vest", ""):
+            with self.subTest(label=label):
+                self.assertFalse(is_person_label(label))
 
     def test_lying_person_outside_the_floor_zone_is_ignored(self):
         # 상자 하단 중앙이 x≈1.03 m로 구역(|x| ≤ 1 m) 밖이다.
