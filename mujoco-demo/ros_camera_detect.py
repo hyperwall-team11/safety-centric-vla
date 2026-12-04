@@ -421,7 +421,7 @@ def main():
     parser.add_argument("--topic", action="append",
                         help=f"camera image topic; repeat for several cameras (default {DEFAULT_TOPIC})")
     parser.add_argument("--detector", choices=sorted(DETECTORS), default="florence2")
-    parser.add_argument("--device", choices=("cpu", "cuda"), default="cuda")
+    parser.add_argument("--device", choices=("cpu", "cuda", "mps"), default="cuda")
     parser.add_argument("--preview-jpeg", type=Path, help="atomically replace a preview of the processed frame")
     parser.add_argument("--model", help="model id or local path (default depends on --detector)")
     parser.add_argument("--output", type=Path, default=Path("vlm_results/ros_camera.jsonl"))
@@ -490,6 +490,8 @@ def main():
         parser.error("CPU mode is supported by RT-DETR")
     if args.device == "cuda" and not torch.cuda.is_available():
         raise SystemExit("CUDA is unavailable. Run with ROS 2 and CUDA PyTorch in the same Python environment.")
+    if args.device == "mps" and not torch.backends.mps.is_available():
+        raise SystemExit("MPS is unavailable. Use a macOS PyTorch build with Apple GPU support.")
     args.output.parent.mkdir(parents=True, exist_ok=True)
     if args.save_misses_dir is not None:
         args.save_misses_dir.mkdir(parents=True, exist_ok=True)
