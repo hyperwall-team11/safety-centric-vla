@@ -184,6 +184,32 @@ class OpenAIActionProviderTest(unittest.TestCase):
         self.assertFalse(speed_result.passed)
         self.assertIn("0.6m/s > 허용 속도 0.4m/s", speed_result.reason)
 
+    def test_changed_requested_speed_is_rejected_before_safety_gate(self):
+        output = {
+            "action_type": "MOVE_TO",
+            "parameters": {
+                "target_pose": TASK.destination.model_dump(mode="json"),
+                "speed_limit": 0.4,
+            },
+            "trajectory": None,
+            "frame_id": "world",
+            "speed_limit": 0.4,
+        }
+        provider = OpenAIResponsesActionProvider(
+            "test-key",
+            urlopen=RecordingUrlopen(output),
+        )
+
+        with self.assertRaisesRegex(
+            OpenAIActionProviderError,
+            "speed_limit이 생성 요청과 다릅니다",
+        ):
+            provider.generate(
+                TASK,
+                ROBOT,
+                ProposalGenerationRequest(speed_limit=0.6),
+            )
+
     def test_model_selected_target_is_checked_against_trusted_task_context(self):
         changed_target = TASK.destination.model_dump(mode="json")
         changed_target["position"]["x"] = 9

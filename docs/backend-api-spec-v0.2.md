@@ -283,6 +283,8 @@ VLA Provider 추론은 위험 이벤트·Worker 관측·Robot 상태 갱신을 �
 
 OpenAI Structured Outputs는 행동 후보의 구조만 강제한다. 목적지·좌표계는 모델 출력 뒤
 TaskOrder·Robot 문맥과 대조하며 불일치하면 저장하지 않는다. 생성 요청의 `speed_limit`은
+모델 출력과 정확히 일치해야 하며, 모델이 요청값을 낮추거나 높이면 저장·안전 평가 전에
+거부한다. 요청값을 보존한 후보는
 Provider가 안전 상한으로 낮추지 않고 후보값으로 그대로 전달한다. 따라서 기본 상한
 `0.4 m/s`, Robot 상한 또는 Zone 상한을 넘는 후보도 생성될 수 있으며, 이는 후속
 `rule-speed-limit` 평가에서 `REJECTED`가 된다. `speed_limit`을 생략했을 때만 후보 기본값

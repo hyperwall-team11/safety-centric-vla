@@ -305,4 +305,10 @@ class OpenAIResponsesActionProvider:
             raise OpenAIActionProviderError("OpenAI 구조화 출력이 JSON이 아닙니다.") from exc
         if not isinstance(output, Mapping):
             raise OpenAIActionProviderError("OpenAI 구조화 출력이 객체가 아닙니다.")
+        requested_speed = generation_request.speed_limit
+        if requested_speed is not None and output.get("speed_limit") != requested_speed:
+            raise OpenAIActionProviderError(
+                "OpenAI 출력의 speed_limit이 생성 요청과 다릅니다: "
+                f"requested={requested_speed}, generated={output.get('speed_limit')}"
+            )
         return output
