@@ -55,6 +55,7 @@ class CameraFrameTests(unittest.TestCase):
         counters = frames.snapshot()
         self.assertEqual(counters["received_callbacks"], 101)
         self.assertEqual(counters["replaced_pending"], 99)
+        self.assertIsNotNone(counters["last_received_at_utc"])
         self.assertLessEqual(counters["first_received_monotonic"],
                              counters["last_received_monotonic"])
 

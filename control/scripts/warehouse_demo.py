@@ -174,6 +174,25 @@ def fresh_detection(records):
     return bool(records and (datetime.now(timezone.utc) -
                 datetime.fromisoformat(records[-1]["received_at_utc"])).total_seconds() < 2.0)
 
+
+def fresh_backend_safety_inputs(base, max_age_seconds=1.5):
+    """Keep a margin below the backend's two-second sensor and Worker limits."""
+    now = datetime.now(timezone.utc)
+    try:
+        workers = request(base, "/workers/snapshot")
+        worker_age = (now - datetime.fromisoformat(workers["observed_at"])).total_seconds()
+        sensors = request(base, "/api/v1/objects/Sensor")
+    except (ValueError, OSError, KeyError):
+        return False
+    fresh_sensor = any(
+        DESTINATION in sensor.get("covered_zone_ids", [])
+        and sensor.get("status") == "ONLINE"
+        and sensor.get("last_frame_at") is not None
+        and 0 <= (now - datetime.fromisoformat(sensor["last_frame_at"])).total_seconds() < max_age_seconds
+        for sensor in sensors
+    )
+    return 0 <= worker_age < max_age_seconds and fresh_sensor
+
 def make_handler(args, telemetry):
     command_lock = threading.Lock()
     fall_lock = threading.Lock()
@@ -210,16 +229,29 @@ def make_handler(args, telemetry):
                 records = detection_records(args.directory / "detections.jsonl")
                 state = telemetry.snapshot()
                 camera_state = request(args.video, "/cameras")
+                backend_sensors = request(args.backend, "/api/v1/objects/Sensor")
                 fresh_workers = False
                 if fresh_detection(records):
                     try:
                         worker_snapshot = request(args.backend, "/workers/snapshot")
                         age = (datetime.now(timezone.utc) -
                                datetime.fromisoformat(worker_snapshot["observed_at"])).total_seconds()
-                        fresh_workers = 0 <= age < 1.0
+                        # Backend safety evaluation accepts snapshots younger than 2 seconds.
+                        # Match that contract so CPU inference under 1 Hz doesn't keep the
+                        # warehouse screen permanently in a not-ready state.
+                        fresh_workers = 0 <= age < 2.0
                     except ValueError:
                         pass
-                state["ready"] = (fresh_workers and state["adapter"] == "IDLE" and
+                fresh_destination_sensor = any(
+                    DESTINATION in sensor.get("covered_zone_ids", [])
+                    and sensor.get("status") == "ONLINE"
+                    and sensor.get("last_frame_at") is not None
+                    and 0 <= (datetime.now(timezone.utc) -
+                              datetime.fromisoformat(sensor["last_frame_at"])).total_seconds() < 2.0
+                    for sensor in backend_sensors
+                )
+                state["ready"] = (fresh_workers and fresh_destination_sensor
+                                  and state["adapter"] == "IDLE" and
                                   all(any(camera["sensor_id"] == sensor and camera["last_frame_at"] is not None
                                           and time.time() - camera["last_frame_at"] < 2 for camera in camera_state)
                                       for sensor in ("cctv_1", "cctv_2", "cctv_3", "cctv_4", "cctv_5", "amr_camera")))
@@ -259,6 +291,12 @@ def make_handler(args, telemetry):
                     prefix = f"/task-orders/{task['task_id']}/action-proposals"
                     proposal = request(args.backend, prefix, {})
                     action = f"/action-proposals/{proposal['proposal_id']}"
+                    # OpenAI proposal generation can take several seconds. Wait for a
+                    # just-arrived CV frame before evaluating so a valid live feed does
+                    # not go stale while the model responds. Evaluation remains fail-closed.
+                    deadline = time.monotonic() + 8.0
+                    while time.monotonic() < deadline and not fresh_backend_safety_inputs(args.backend):
+                        time.sleep(0.1)
                     evaluated = request(args.backend, action + "/evaluate", {})
                     executed = request(args.backend, action + "/execute", {}) if evaluated["status"] == "APPROVED" else None
                     logs = request(args.backend, "/execution-logs")
@@ -271,8 +309,24 @@ def make_handler(args, telemetry):
                         raise ValueError("작업자가 횡단을 끝낼 때까지 기다리세요.")
                     hazards = request(args.backend, "/hazards")
                     resolved = [request(args.backend, f"/hazards/{h['hazard_id']}/resolve", {"resolved_by": "OPERATOR"})
-                                for h in hazards if h["status"] == "OPEN" and h["zone_id"] == CROSSING]
+                                for h in hazards if h["status"] in {"OPEN", "ACKNOWLEDGED"}
+                                and h["zone_id"] == CROSSING]
                     return self.send_json({"resolved": resolved})
+                if self.path == "/resume":
+                    if not telemetry.snapshot()["worker_clear"]:
+                        raise ValueError("작업자가 횡단을 끝낼 때까지 기다리세요.")
+                    hazards = request(args.backend, "/hazards")
+                    if any(h["status"] != "RESOLVED" and h["zone_id"] == CROSSING for h in hazards):
+                        raise ValueError("횡단 구역의 위험을 먼저 운영자 확인으로 해제하세요.")
+                    tasks = request(args.backend, f"/task-orders?target_robot_id={AMR.robot_id}&status=HELD&order=desc")
+                    if not tasks:
+                        raise ValueError("복귀할 HELD 운반 작업이 없습니다.")
+                    task = tasks[0]
+                    proposal = request(args.backend, f"/task-orders/{task['task_id']}/resume-proposal", {})
+                    action = f"/action-proposals/{proposal['proposal_id']}"
+                    evaluated = request(args.backend, action + "/evaluate", {})
+                    executed = request(args.backend, action + "/execute", {}) if evaluated["status"] == "APPROVED" else None
+                    return self.send_json({"proposal": proposal, "evaluated": evaluated, "executed": executed})
                 return self.send_json({"error": "경로 없음"}, 404)
             except (ValueError, OSError, KeyError) as exc:
                 return self.send_json({"error": str(exc)}, 422)

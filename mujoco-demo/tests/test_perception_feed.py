@@ -107,10 +107,13 @@ class PerceptionFeedTests(unittest.TestCase):
     def test_stale_camera_is_left_out_and_empty_view_is_reported(self):
         fusion = WorkerFusion([KEEP_OUT])
         fusion.update("cctv_1", at(0), [point(0.5, 0.5)])
-        fusion.update("cctv_2", at(1.5), [])
-        snapshot = fusion.snapshot(at(1.6))  # cctv_1은 1.6초 지나 제외
-        self.assertEqual(snapshot, {"observed_at": at(1.5).isoformat(), "workers": []})
-        self.assertIsNone(fusion.snapshot(at(3.0)))  # 모든 카메라가 오래됨
+        # CPU inference may take longer than one second; keep its observation inside the
+        # backend's two-second freshness contract.
+        self.assertEqual(fusion.snapshot(at(1.2))["workers"][0]["worker_id"], "worker-1")
+        fusion.update("cctv_2", at(2.0), [])
+        snapshot = fusion.snapshot(at(2.1))  # cctv_1은 2초 지나 제외
+        self.assertEqual(snapshot, {"observed_at": at(2.0).isoformat(), "workers": []})
+        self.assertIsNone(fusion.snapshot(at(4.0)))  # 모든 카메라가 오래됨
 
     def test_snapshot_is_sent_only_when_newer(self):
         fusion = WorkerFusion([KEEP_OUT])
