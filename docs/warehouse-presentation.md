@@ -60,6 +60,8 @@ PYTHONPATH="$PWD/outputs/warehouse-deps${PYTHONPATH:+:$PYTHONPATH}" pixi run war
 
 ## 검증 기록
 
+[이슈 #46](https://github.com/hyperwall-team11/safety-centric-vla/issues/46)의 MOVE_TO 전달과 실행 중 E-Stop은 각각 [PR #117](https://github.com/hyperwall-team11/safety-centric-vla/pull/117), [PR #119](https://github.com/hyperwall-team11/safety-centric-vla/pull/119)에서 확인했습니다. 실제 ROS 2 CCTV 프레임과 RT-DETR까지 연결한 결과는 아래 11월 25일 시각 개선 후 재검증과 11월 30일 리허설에 기록했습니다. 창고 리허설은 기존 CV 직접 HazardEvent 등록 경로로 실행했으며, Observation 융합 연동은 [PR #150](https://github.com/hyperwall-team11/safety-centric-vla/pull/150)에서 별도로 진행 중입니다.
+
 `control/outputs/warehouse.*` 아래의 `detections.jsonl`은 프레임 시각·좌표·신뢰도·위험 ID를, `telemetry.jsonl`은 실제 ROS 정지 신호·어댑터 상태·시뮬레이터 오도메트리를 기록합니다. 검출 프레임의 `T+`는 브리지의 시뮬레이션 시각이며, 이벤트 목록은 각 수신·판정 시각을 UTC에서 화면의 로컬 시각으로 변환해 정렬합니다. 위험 이벤트를 생성한 프레임은 `hazard-*.jpg`로 남깁니다.
 
 2026-11-25 Apple Silicon 환경에서 세 카메라 RGB 영상, 실제 CV 모델과 ROS 2 경로를 사용했습니다.

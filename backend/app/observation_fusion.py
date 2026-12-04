@@ -243,10 +243,12 @@ def _missing_covering_sensors(
         for candidate in sensors
         if zone.zone_id in candidate.covered_zone_ids
     }
+    latest_observed_at = hazard.last_observed_at or hazard.detected_at
     confirming_ids = {
-        observations[source_id].sensor_id
+        source.sensor_id
         for source_id in hazard.source_observation_ids
-        if source_id in observations
+        if (source := observations.get(source_id)) is not None
+        and (latest_observed_at - source.timestamp).total_seconds() <= FUSION_TIME_WINDOW_SECONDS
     }
     return tuple(sorted(covering_ids - confirming_ids))
 
