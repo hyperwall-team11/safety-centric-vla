@@ -9,6 +9,10 @@ LOG="$(mktemp -d "$CONTROL/outputs/warehouse.XXXXXX")"
 BACKEND=http://127.0.0.1:8017
 export PIXI_PROJECT_ROOT="$CONTROL"
 WAREHOUSE_EXTRA_PYTHONPATH="${PYTHONPATH:-}"
+WAREHOUSE_DEPS="$CONTROL/outputs/warehouse-deps"
+if [[ -d "$WAREHOUSE_DEPS" ]]; then
+  WAREHOUSE_EXTRA_PYTHONPATH="$WAREHOUSE_DEPS${WAREHOUSE_EXTRA_PYTHONPATH:+:$WAREHOUSE_EXTRA_PYTHONPATH}"
+fi
 if [[ -n "${WAREHOUSE_ROS_PREFIX:-}" ]]; then
   export PATH="$WAREHOUSE_ROS_PREFIX/bin:$PATH"
   source "$WAREHOUSE_ROS_PREFIX/setup.bash"
@@ -91,7 +95,10 @@ wait_until "$latest_pid" bridge 35 test -s "$LOG/data/scene.json"
 
 spawn adapter "$PYTHON" -c 'from robot_adapter.amr_adapter_node import main; main()' --ros-args -p robot_id:=amr-01
 spawn renderer node "$RENDER/render.mjs" --ros --data "$LOG/data"
-spawn video "$PYTHON" -m mujoco_bridge.cctv_stream --ros-args -p show_sim_clock:=true
+spawn video "$PYTHON" -m mujoco_bridge.cctv_stream --ros-args \
+  -p show_sim_clock:=true -p "scene_xml:=$CONTROL/mujoco/models/warehouse_scene.xml" \
+  -p scene_robot_id:=amr-01 -p odom_topic:=/amr_01/odom \
+  -p 'camera_ids:=[cctv_1,cctv_2,cctv_3,cctv_4,cctv_5,amr_camera]'
 spawn screen "$PYTHON" "$DEMO" serve --directory "$LOG"
 spawn detector "$PYTHON" "$ROOT/mujoco-demo/ros_camera_detect.py" \
   --topic /cctv_2/image_raw --detector rtdetr --device "${WAREHOUSE_CV_DEVICE:-cpu}" \

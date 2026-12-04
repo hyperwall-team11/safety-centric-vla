@@ -200,8 +200,11 @@ def main():
     default_xml = os.path.join(os.environ.get("PIXI_PROJECT_ROOT", "."), "mujoco/models/scenario_scene.xml")
     scene_xml = str(node.declare_parameter("scene_xml", "", dyn).value) or default_xml
 
+    scene_robot_id = node.declare_parameter("scene_robot_id", "robot-01").value
+    odom_topic = node.declare_parameter("odom_topic", "/odom").value
     show_sim_clock = node.declare_parameter("show_sim_clock", False).value
-    store = FrameStore(dict(DEFAULT_CAMERAS))
+    camera_ids = node.declare_parameter("camera_ids", list(DEFAULT_CAMERAS)).value
+    store = FrameStore({sensor_id: DEFAULT_CAMERAS[sensor_id] for sensor_id in camera_ids})
     names = {"cctv_1": "CCTV 01", "cctv_2": "CCTV 02", "cctv_3": "CCTV 03", "cctv_4": "CCTV 04", "cctv_5": "CCTV 05", "amr_camera": "AMR CAM"}
 
     def on_image(sensor_id: str, msg: Image) -> None:
@@ -215,17 +218,17 @@ def main():
             return
         store.put(sensor_id, jpeg, msg.width, msg.height, (stamp.sec, stamp.nanosec))
 
-    for sensor_id, topic in DEFAULT_CAMERAS.items():
+    for sensor_id, topic in store.topics.items():
         node.create_subscription(Image, topic, lambda m, s=sensor_id: on_image(s, m), qos_profile_sensor_data)
 
     scene = None
     try:
         from .sim_scene import load_static_scene, yaw_from_quaternion
-        scene = SceneState(load_static_scene(scene_xml))
+        scene = SceneState(load_static_scene(scene_xml), robot_id=scene_robot_id)
     except Exception as exc:  # 장면이 없어도 영상 스트림은 계속 낸다
         node.get_logger().warn(f"지도용 장면을 읽지 못함({scene_xml}): {exc}")
     if scene is not None:
-        node.create_subscription(Odometry, "/odom", lambda m: scene.set_robot(
+        node.create_subscription(Odometry, odom_topic, lambda m: scene.set_robot(
             m.pose.pose.position.x, m.pose.pose.position.y,
             yaw_from_quaternion(m.pose.pose.orientation.x, m.pose.pose.orientation.y,
                                 m.pose.pose.orientation.z, m.pose.pose.orientation.w)), 10)
@@ -239,7 +242,7 @@ def main():
 
     stop = threading.Event()
     server = serve(store, host, port, stop, scene)
-    node.get_logger().info(f"CCTV 스트림: http://{host}:{port}/stream/<sensor_id> ({', '.join(DEFAULT_CAMERAS)})")
+    node.get_logger().info(f"CCTV 스트림: http://{host}:{port}/stream/<sensor_id> ({', '.join(store.topics)})")
     try:
         rclpy.spin(node)
     except KeyboardInterrupt:

@@ -43,6 +43,8 @@ Chromium을 자동으로 못 찾으면 `CHROMIUM_PATH`에 실행 파일의 절�
 PYTHONPATH="$PWD/outputs/warehouse-deps${PYTHONPATH:+:$PYTHONPATH}" pixi run warehouse-demo
 ```
 
+`pixi run cctv-stream`도 같은 창고 시연을 실행합니다. 운영 콘솔의 `/site`에서도 CCTV 5대와 AMR 전방 카메라를 모두 볼 수 있습니다. 각 영상의 MJPEG 주소는 `http://127.0.0.1:8081/stream/<sensor_id>`입니다.
+
 같은 체크아웃의 다른 ROS 노드와 겹치지 않도록 시연은 기본 도메인 73 및 로컬 주소에서 실행합니다. 화면 `http://127.0.0.1:5181`, Backend `8017`, MJPEG `8081`, 사전 시뮬레이터 `8100`, 렌더 브리지 `8765`를 사용합니다. 터미널에 출력된 로그 폴더와 화면의 **시연 준비 완료**를 확인합니다. 영상이 보이고도 준비가 늦으면 `detector.log`의 모델 로딩과 `backend.log`의 작업자 스냅샷 등록을 확인합니다.
 
 초기화할 때는 실행 터미널에서 `Ctrl-C`를 눌러 종료한 뒤 같은 명령을 실행하고 페이지를 새로고침합니다. 매번 새 메모리 Backend, 신규 시뮬레이션 상태와 로그 폴더를 사용합니다. AMR은 공급 구역의 적재 상태로 돌아가며 작업자 횡단을 다시 시작할 수 있습니다.
