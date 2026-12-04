@@ -1,7 +1,7 @@
 import unittest
 
 from app.action_planner import ActionPlanningError, VlaActionPlanner
-from app.models import ActionProposal, ProposalGenerationRequest, Robot, TaskOrder
+from app.models import ActionProposal, ProposalGenerationRequest, Robot, TaskOrder, Zone
 from app.vla_output import (
     VlaOutputConversionError,
     VlaOutputValidationError,
@@ -150,6 +150,29 @@ class VlaOutputConversionTest(unittest.TestCase):
         self.assertEqual(proposal.status, "PROPOSED")
         self.assertTrue(proposal.proposal_id.startswith("proposal-"))
         self.assertEqual(proposal.model_name, "mock-vla")
+
+    def test_derives_missing_move_trajectory_from_trusted_zone_context(self):
+        zone = Zone.model_validate({
+            "zone_id": "A구역",
+            "zone_type": "WORK",
+            "frame_id": "map",
+            "minimum_safety_distance": 0.2,
+            "geometry": {
+                "type": "Polygon",
+                "coordinates": [[[0, 0], [2, 0], [2, 2], [0, 2], [0, 0]]],
+                "navigation_target": {"x": 1.0, "y": 1.0, "z": 0.0},
+            },
+        })
+
+        proposal = convert_vla_output_to_proposal(
+            raw_move_output(), move_task(), ROBOT,
+            model_name="mock-vla", model_version="test-1", destination_zone=zone,
+        )
+
+        self.assertEqual(proposal.trajectory, [
+            {"position": {"x": 0.0, "y": 0.0, "z": 0.0}},
+            {"position": {"x": 1.0, "y": 1.0, "z": 0.0}},
+        ])
 
     def test_accepts_json_text(self):
         raw_json = """{

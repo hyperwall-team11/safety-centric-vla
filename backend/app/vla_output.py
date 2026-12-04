@@ -70,12 +70,38 @@ def convert_vla_output_to_proposal(
 
     try:
         model_output = VlaModelOutput.model_validate(payload)
+        trajectory = model_output.trajectory
+        # Providers choose the action and trusted TaskOrder target. A provider can
+        # omit the path (OpenAI Structured Outputs currently returns null); derive
+        # the straight, frame-checked route from Backend state so the keep-out and
+        # worker-distance rules evaluate the same route that CTL will execute.
+        if model_output.action_type == ActionType.MOVE_TO and trajectory is None:
+            target_position = None
+            target_frame = robot.pose.frame_id
+            if isinstance(task.destination, CoordinateDestination):
+                target_position = task.destination.position
+                target_frame = task.destination.frame_id
+            elif destination_zone is not None:
+                target_frame = destination_zone.frame_id
+                navigation_target = destination_zone.geometry.get("navigation_target")
+                if navigation_target is not None:
+                    try:
+                        target_position = Vector3.model_validate(navigation_target)
+                    except ValidationError as exc:
+                        raise VlaOutputConversionError(
+                            "TaskOrder 목적지 Zone의 navigation_target이 유효하지 않습니다."
+                        ) from exc
+            if target_position is not None and robot.pose.frame_id == target_frame:
+                trajectory = [
+                    {"position": robot.pose.position.model_dump(mode="json")},
+                    {"position": target_position.model_dump(mode="json")},
+                ]
         proposal = ActionProposal(
             task_id=task.task_id,
             robot_id=task.target_robot_id,
             action_type=model_output.action_type,
             parameters=model_output.parameters,
-            trajectory=model_output.trajectory,
+            trajectory=trajectory,
             frame_id=model_output.frame_id,
             speed_limit=model_output.speed_limit,
             model_name=model_name,
