@@ -3,6 +3,7 @@ import argparse
 import json
 import math
 import os
+import re
 from pathlib import Path
 
 from PIL import Image, ImageDraw
@@ -15,6 +16,14 @@ TASK = "<CAPTION_TO_PHRASE_GROUNDING>"
 PROMPT = "A person in an orange safety vest lying on the floor."
 # CCTV 04에서 넘어져 가로로 누운 자세의 상자 가로/세로 비율 하한. fall_eval.py로 다른 값과 비교한다.
 LYING_ASPECT_RATIO = 1.35
+# 구문 접지 라벨에서 사람을 뜻하는 단어. 부분 문자열로 찾으면 "manipulator"(로봇 팔)도 사람이 된다.
+PERSON_WORDS = frozenset({"person", "people", "worker", "workers", "man", "men", "woman", "women",
+                          "human", "humans"})
+
+
+def is_person_label(label):
+    """True when a whole word of the label names a person."""
+    return not PERSON_WORDS.isdisjoint(re.findall(r"[a-z]+", str(label).casefold()))
 
 
 def project_point(point, camera):
@@ -47,7 +56,7 @@ def fallen_workers(prediction, camera, polygon, bounds, min_aspect=LYING_ASPECT_
     left, top, right, bottom = bounds
     result = []
     for label, bbox in zip(prediction.get("labels", []), prediction.get("bboxes", [])):
-        if not any(word in label.casefold() for word in ("person", "worker", "man", "human")) or len(bbox) != 4:
+        if not is_person_label(label) or len(bbox) != 4:
             continue
         x1, y1, x2, y2 = (float(value) for value in bbox)
         if not (0 <= x1 < x2 <= right - left and 0 <= y1 < y2 <= bottom - top):
