@@ -147,7 +147,7 @@ python ros_camera_detect.py --topic /cctv_1/image_raw --topic /cctv_2/image_raw 
   --hazard-zone-id <KEEP_OUT 구역 ID> --robot-id robot-01
 ```
 
-**센서·작업자 스냅샷** (`--backend-url`, `--covered-zone-id`): 백엔드의 관측 공백·안전거리 검사(`BACKEND_PERCEPTION_SAFETY_ENABLED=1`, API 명세 3.8절)에 쓰입니다.
+**센서·작업자 스냅샷** (`--backend-url`, `--covered-zone-id`): 백엔드의 관측 공백·안전거리 검사(`BACKEND_PERCEPTION_SAFETY_ENABLED=1`, API 명세 3.9절)에 쓰입니다.
 
 - 0.5초마다 카메라별 Sensor를 `PUT /sensors/{sensor_id}`로 보냅니다. `last_frame_at`은 마지막으로 처리한 프레임의 수신 시각이고, 2초 넘게 처리한 프레임이 없으면 `DEGRADED`, 노드를 끝내면 `OFFLINE`으로 보냅니다. `covered_zone_ids`에는 `--covered-zone-id`를 넣으며 백엔드에 등록된 구역이어야 합니다.
 - 같은 주기로 `PUT /workers/snapshot`에 작업자 목록 전체를 보냅니다. 1초 이내 프레임이 있는 카메라만 쓰고, 서로 다른 카메라가 0.5m 안에서 본 사람은 한 명으로 합칩니다. `observed_at`은 포함한 카메라 프레임 중 가장 오래된 시각이며, 더 새 프레임이 없으면 보내지 않습니다. 아무도 안 보이면 빈 목록을 보냅니다.
