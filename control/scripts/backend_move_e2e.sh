@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# 자연어 MOVE_TO를 Backend → ROS 2 → TIAGo → MuJoCo → RESULT 경로로 한 번 실행한다.
+# 자연어 MOVE_TO를 Backend → ROS 2 → TIAGo → MuJoCo → RESULT 경로로 실행한다.
 set -euo pipefail
 
 cd "$(dirname "$0")/.."
@@ -13,6 +13,7 @@ BACKEND_URL="http://${BACKEND_HOST}:${BACKEND_PORT}"
 ROBOT_ID="${ROBOT_ID:-robot-01}"
 RESULT_TIMEOUT="${RESULT_TIMEOUT:-30}"
 BACKEND_HTTP_TIMEOUT="${BACKEND_HTTP_TIMEOUT:-5}"
+E2E_RUNS="${E2E_RUNS:-1}"
 if [[ -n "${E2E_LOG_DIR:-}" ]]; then
   LOG_DIR="$E2E_LOG_DIR"
 else
@@ -168,7 +169,7 @@ case "${E2E_SCENARIO:-move}" in
       --base-url "$BACKEND_URL" \
       --robot-id "$ROBOT_ID" \
       --control-adapter tiago-adapter \
-      --runs 1 \
+      --runs "$E2E_RUNS" \
       --no-latency-gate \
       --timeout "$BACKEND_HTTP_TIMEOUT" \
       --expected-model-name "${EXPECTED_ACTION_MODEL:-}" \
