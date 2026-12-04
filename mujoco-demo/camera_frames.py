@@ -26,16 +26,19 @@ class LatestFrameBuffer:
         self.replaced = 0
         self.first_received = None
         self.last_received = None
+        self.last_received_at_utc = None
 
     def put(self, message):
         now = time.monotonic()
         with self.lock:
             self.received += 1
             self.replaced += self.latest is not None
-            self.latest = ReceivedFrame(message, now, datetime.now(timezone.utc).isoformat())
+            received_at_utc = datetime.now(timezone.utc).isoformat()
+            self.latest = ReceivedFrame(message, now, received_at_utc)
             if self.first_received is None:
                 self.first_received = now
             self.last_received = now
+            self.last_received_at_utc = received_at_utc
 
     def take(self):
         with self.lock:
@@ -46,7 +49,8 @@ class LatestFrameBuffer:
         with self.lock:
             return {"received_callbacks": self.received, "replaced_pending": self.replaced,
                     "first_received_monotonic": self.first_received,
-                    "last_received_monotonic": self.last_received}
+                    "last_received_monotonic": self.last_received,
+                    "last_received_at_utc": self.last_received_at_utc}
 
 
 def take_round_robin(buffers, start):

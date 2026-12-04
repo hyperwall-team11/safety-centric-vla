@@ -17,8 +17,9 @@ from hazard_reporter import point_in_ring, zone_ring
 SENSOR_FRAME_TIMEOUT_SECONDS = 2.0
 # 백엔드 최신성 기준(2초)보다 충분히 짧게 센서·작업자 상태를 보낸다.
 FEED_INTERVAL_SECONDS = 0.5
-# 스냅샷에 넣을 카메라 프레임의 최대 나이. 오래된 카메라의 작업자 위치는 쓰지 않는다.
-WORKER_FRAME_MAX_AGE_SECONDS = 1.0
+# RT-DETR CPU 추론은 프레임 간격이 1초를 넘을 수 있다. 백엔드 스냅샷
+# 최신성 한도(2초) 안에서 처리된 프레임을 계속 사용할 수 있게 여유를 둔다.
+WORKER_FRAME_MAX_AGE_SECONDS = 1.9
 # 다른 카메라가 이 거리 안에서 본 작업자는 한 명으로 합친다(바닥 투영 오차 0.15~0.20m 측정값의 2배 이상).
 WORKER_MERGE_DISTANCE_M = 0.5
 # Florence-2 <OD>는 점수가 없어, 신뢰도 대신 카메라 최근 프레임 중 사람을 본 비율을 쓴다.

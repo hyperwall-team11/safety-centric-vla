@@ -192,15 +192,21 @@ class CameraDetector(Node):
 
     def _sensor_payloads(self, offline=False):
         now = utc_now()
+        frames_by_topic = {stats.topic: stats.frames.snapshot() for stats in self.topics}
         for topic, camera in self.backend["cameras"].items():
             sensor_id = topic.strip("/").split("/")[0]
+            received_at = frames_by_topic[topic]["last_received_at_utc"]
+            last_frame_at = None if received_at is None else parse_utc(received_at)
             yield sensor_id, sensor_payload(sensor_id, topic, camera, self.backend["covered_zone_ids"],
-                                            self.fusion.last_frame_at(sensor_id), now, offline)
+                                            last_frame_at, now, offline)
 
     def _publish_feed(self):
         """Sensor heartbeats every tick (DEGRADED once a camera stalls) and a Worker snapshot when newer."""
         for sensor_id, payload in self._sensor_payloads():
             self.sender.submit(f"sensor:{sensor_id}", "sensor", payload)
+        self._publish_worker_snapshot()
+
+    def _publish_worker_snapshot(self):
         snapshot = self.fusion.snapshot(utc_now())
         if snapshot is not None:
             self.sender.submit("workers", "workers", snapshot)
@@ -343,6 +349,11 @@ class CameraDetector(Node):
                              workers_in_zone(people, msg.width, msg.height,
                                              self.backend["cameras"][stats.topic], None)[0])
                 self.fusion.update(stats.topic.strip("/").split("/")[0], received_at, positions)
+                # CPU inference can consume most of the two-second backend freshness
+                # budget. Submit immediately after processing rather than waiting for
+                # the periodic heartbeat tick, which can make an otherwise fresh frame
+                # stale before its Worker snapshot leaves the process.
+                self._publish_worker_snapshot()
             if self.args.preview_jpeg is not None:
                 write_detection_preview(self.args.preview_jpeg, image, record)
             self.file.write(json.dumps(record, ensure_ascii=False) + "\n")
