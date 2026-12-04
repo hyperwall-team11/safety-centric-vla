@@ -5,8 +5,8 @@ import json
 import math
 import statistics
 import sys
-from dataclasses import asdict, dataclass
-from time import monotonic, sleep
+from dataclasses import asdict, dataclass, field
+from time import monotonic, sleep, perf_counter
 from typing import Any, Callable
 from urllib import error, request
 from uuid import uuid4
@@ -33,6 +33,7 @@ class Trial:
     proposal_status: str | None = None
     task_status: str | None = None
     robot_status: str | None = None
+    request_ms: dict[str, float] = field(default_factory=dict)
 
 
 def percentile(values: list[float], ratio: float) -> float:
@@ -208,14 +209,25 @@ def run_trial(
     task_status: str | None = None
     robot_status: str | None = None
 
+    request_ms: dict[str, float] = {}
+
+    def post_timed(stage: str, path: str, body: dict, headers: dict | None = None):
+        started = perf_counter()
+        try:
+            return client.post(path, body, headers)
+        finally:
+            request_ms[stage] = round((perf_counter() - started) * 1000, 2)
+
     try:
-        task = client.post(
+        task = post_timed(
+            "task",
             "/task-orders/from-natural-language",
             {"instruction": instruction, "frame_id": frame_id},
             {"Idempotency-Key": f"benchmark-task-{uuid4()}"},
         )
         task_id = task["task_id"]
-        proposal = client.post(
+        proposal = post_timed(
+            "proposal",
             f"/task-orders/{task_id}/action-proposals",
             {},
             {"Idempotency-Key": f"benchmark-proposal-{uuid4()}"},
@@ -230,12 +242,12 @@ def run_trial(
                 "ActionProposal 모델이 예상과 다릅니다: "
                 f"{model_name} != {expected_model_name}"
             )
-        approved = client.post(f"/action-proposals/{proposal_id}/evaluate", {})
+        approved = post_timed("evaluate", f"/action-proposals/{proposal_id}/evaluate", {})
         safety_status = approved.get("status")
         if safety_status != "APPROVED":
             raise RuntimeError(f"안전 평가가 승인되지 않았습니다: {safety_status}")
 
-        executing = client.post(f"/action-proposals/{proposal_id}/execute", {})
+        executing = post_timed("execute", f"/action-proposals/{proposal_id}/execute", {})
         if executing.get("status") != "EXECUTING":
             raise RuntimeError(f"Action publish 상태가 EXECUTING이 아닙니다: {executing.get('status')}")
         ack_failure: str | None = None
@@ -296,6 +308,7 @@ def run_trial(
         proposal_status=proposal_status,
         task_status=task_status,
         robot_status=robot_status,
+        request_ms=request_ms,
     )
 
 
@@ -403,6 +416,9 @@ def main(
                     f"Safety={trial.safety_status} · Proposal={trial.proposal_status} · "
                     f"Task={trial.task_status} · Robot={trial.robot_status}"
                 )
+            if trial.request_ms:
+                timings = " · ".join(f"{stage}={ms:.2f}ms" for stage, ms in trial.request_ms.items())
+                print(f"#{trial.index} HTTP 요청 왕복: {timings}")
             if trial.error:
                 label = "경고" if trial.execution_succeeded else "실패"
                 print(f"#{trial.index} {label}: {trial.error}", file=sys.stderr)
