@@ -364,7 +364,7 @@ python mujoco/twin_simulate.py --request req.json          # 서버 없이 요�
 - MuJoCo ①의 정지 구간이 있는 경로를 0.5초 간격의 관측 두 개로 예측한 1초 시험에서 등속 구간 오차는 0 m, 정지 진입 오차는 0.3 m였습니다. 실시간 CCTV 오차를 포함한 수치는 별도 검증이 필요합니다.
 
 한계: 로봇 원기둥과 등속 또는 정지한 작업자로 만든 단순화 모델의 검사입니다. 결과를 안전 보장으로 해석하지 않고, Safety Gate의 `SAFETY_DISTANCE` 판정을 대신하지 않습니다. Backend 호출·`snapshot_id` 계산·`ExecutionLog` 기록은 Backend 작업입니다.
-- 미구현: Backend에 Worker 조회 API(`GET /workers/snapshot`)가 없어 `--backend` 모드에서는 Worker 스냅샷을 파일로 넘깁니다. 상자·작업대 같은 물체는 `state.objects`(#95)로 넣습니다.
+- Backend의 최신 Worker 관측은 `GET /workers/snapshot`으로 조회합니다. 스냅샷이 한 번도 등록되지 않았으면 `404`, 관측 결과 작업자가 없으면 `200`과 빈 `workers` 배열을 반환합니다. `--backend` 모드에서도 명시적인 Worker 스냅샷 파일을 넘기면 해당 입력을 우선 사용합니다. 상자·작업대 같은 물체는 `state.objects`(#95)로 넣습니다.
 
 ## 로봇 팔 (#95)
 
