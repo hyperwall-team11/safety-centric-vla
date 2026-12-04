@@ -104,6 +104,7 @@ class CommandDispatchBenchmarkTest(unittest.TestCase):
         self.assertTrue(trial.execution_succeeded)
         self.assertTrue(trial.latency_passed)
         self.assertEqual(trial.elapsed_ms, 25.0)
+        self.assertEqual(set(trial.request_ms), {"task", "proposal", "evaluate", "execute"})
         self.assertEqual(trial.model_name, "test-model")
         self.assertEqual(trial.safety_status, "APPROVED")
         self.assertEqual(trial.proposal_status, "SUCCEEDED")
@@ -124,6 +125,7 @@ class CommandDispatchBenchmarkTest(unittest.TestCase):
         self.assertIn("Proposal=SUCCEEDED", report)
         self.assertIn("Task=COMPLETED", report)
         self.assertIn("Robot=IDLE", report)
+        self.assertIn("HTTP 요청 왕복: task=", report)
 
     def test_run_trial_records_rejection_without_aborting(self):
         client = FakeBackendClient(reject=True)

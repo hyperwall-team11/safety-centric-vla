@@ -134,7 +134,7 @@ pixi run backend-openai-e2e
 하네스는 Backend, MuJoCo 브리지, TIAGo 어댑터를 순서대로 띄우고 준비 상태를 확인합니다.
 성공하거나 실패하면 시작한 프로세스를 모두 종료합니다. 실패 로그는
 `$TMPDIR/safety-vla-move-e2e.*`에 남으며 `E2E_LOG_DIR`로 위치를 지정할 수 있습니다.
-KPI 9 지연을 여러 회차 측정하려면 `E2E_RUNS=10 KEEP_E2E_LOGS=1 pixi run backend-openai-e2e`를 실행합니다. 벤치마크 로그에 기능 성공률과 1,000ms 이내 ACK 비율을 기록합니다.
+KPI 9 지연을 여러 회차 측정하려면 `E2E_RUNS=10 KEEP_E2E_LOGS=1 pixi run backend-openai-e2e`를 실행합니다. 벤치마크 로그에 기능 성공률과 1,000ms 이내 ACK 비율, 각 Backend 요청의 왕복 시간을 기록합니다. 제안 생성 왕복 시간에는 서버 처리 및 네트워크 시간이 포함됩니다.
 
 성공 로그도 보존하려면 `KEEP_E2E_LOGS=1`을 사용합니다. 포트·로봇 ID가 겹치면
 `BACKEND_PORT`, `ROBOT_ID`로 바꿀 수 있습니다.
