@@ -4,6 +4,12 @@ import sys
 import unittest
 from pathlib import Path
 
+from fastapi.testclient import TestClient
+
+from app import main as backend_main
+from app.main import app, seed_rules
+from app.models import AdapterAckEvent, utc_now
+from app.store import store
 
 SCRIPTS_DIR = Path(__file__).resolve().parents[1] / "scripts"
 sys.path.insert(0, str(SCRIPTS_DIR))
@@ -21,6 +27,12 @@ class FakeBackendClient:
         self.calls: list[tuple[str, dict]] = []
         self.hazard_posted = False
 
+    def put(self, path, body):
+        self.calls.append((path, body))
+        if path == "/sensors/e2e-cctv":
+            return body
+        raise AssertionError(f"unexpected path: {path}")
+
     def post(self, path, body, headers=None):
         self.calls.append((path, body))
         if path == "/robots":
@@ -35,9 +47,12 @@ class FakeBackendClient:
             return {"status": "APPROVED"}
         if path.endswith("/execute"):
             return {"status": "EXECUTING"}
-        if path == "/hazards":
+        if path == "/observations":
             self.hazard_posted = True
-            return {"hazard_id": "hazard-e2e"}
+            return {
+                "fusion_status": "OPENED",
+                "hazard_event": {"hazard_id": "hazard-e2e"},
+            }
         raise AssertionError(f"unexpected path: {path}")
 
     def get(self, path):
@@ -73,6 +88,45 @@ class FakeAdapterEventMonitor:
 
     def close(self):
         self.closed = True
+
+
+class InProcessAdapterEventMonitor(FakeAdapterEventMonitor):
+    """CTL이 E-Stop 이벤트를 Backend에 돌려주는 구간까지 인프로세스로 재현한다."""
+
+    def wait_for_estop(self, robot_id: str, timeout_seconds: float):
+        event = super().wait_for_estop(robot_id, timeout_seconds)
+        backend_main.apply_ctl_safety_event(event)
+        return event
+
+
+class InProcessBackendClient:
+    """실제 FastAPI 라우트와 Observation 융합기를 사용하는 E2E 클라이언트."""
+
+    def __init__(self) -> None:
+        self.client = TestClient(app)
+
+    @staticmethod
+    def _json(response):
+        if response.status_code >= 400:
+            raise AssertionError(f"{response.status_code}: {response.text}")
+        return response.json()
+
+    def put(self, path, body):
+        return self._json(self.client.put(path, json=body))
+
+    def post(self, path, body, headers=None):
+        result = self._json(self.client.post(path, json=body, headers=headers))
+        if path.endswith("/execute"):
+            proposal_id = path.split("/")[2]
+            backend_main.apply_ctl_ack_event(AdapterAckEvent(
+                proposal_id=proposal_id,
+                robot_id="robot-01",
+                timestamp=utc_now(),
+            ))
+        return result
+
+    def get(self, path):
+        return self._json(self.client.get(path))
 
 
 class FakeRecoveryClient:
@@ -115,7 +169,11 @@ class FakeRecoveryClient:
 
 
 class HazardEStopE2EScriptTest(unittest.TestCase):
-    def test_scenario_registers_critical_hazard_and_waits_for_held_state(self):
+    def setUp(self) -> None:
+        store.reset()
+        seed_rules()
+
+    def test_scenario_registers_observation_and_waits_for_held_state(self):
         client = FakeBackendClient()
 
         report = run_hazard_scenario(
@@ -130,16 +188,51 @@ class HazardEStopE2EScriptTest(unittest.TestCase):
             sleep_fn=lambda _seconds: None,
         )
 
-        hazard = next(body for path, body in client.calls if path == "/hazards")
+        observation = next(
+            body for path, body in client.calls if path == "/observations"
+        )
+        sensor = next(
+            body for path, body in client.calls if path == "/sensors/e2e-cctv"
+        )
+        zone = next(body for path, body in client.calls if path == "/zones")
         robot = next(body for path, body in client.calls if path == "/robots")
-        self.assertEqual(hazard["severity"], "CRITICAL")
-        self.assertEqual(hazard["related_robot_ids"], ["robot-01"])
+        self.assertEqual(observation["detected_type"], "WORKER")
+        self.assertEqual(observation["position_source"], "WORLD")
+        self.assertEqual(sensor["covered_zone_ids"], ["e2e-hazard-zone"])
+        self.assertEqual(zone["zone_type"], "KEEP_OUT")
         self.assertEqual(robot["control_adapter"], "tiago-adapter")
+        self.assertEqual(report["fusion_status"], "OPENED")
+        self.assertTrue(report["observation_id"].startswith("hazard-e2e@"))
         self.assertEqual(report["robot_status"], "ESTOP")
         self.assertEqual(report["task_status"], "HELD")
         self.assertEqual(report["proposal_status"], "HELD")
         self.assertEqual(report["adapter_estop_latency_ms"], 12.5)
         self.assertEqual(report["adapter_estop_triggered_by"], "RULE_ENGINE")
+
+    def test_scenario_opens_hazard_through_real_observation_fusion(self):
+        client = InProcessBackendClient()
+
+        report = run_hazard_scenario(
+            client,
+            "robot-01",
+            "tiago-adapter",
+            "world",
+            3,
+            5,
+            0,
+            estop_event_waiter=InProcessAdapterEventMonitor("unused", 1).wait_for_estop,
+            sleep_fn=lambda _seconds: None,
+        )
+
+        zone = next(item for item in client.get("/zones") if item["zone_id"] == "e2e-hazard-zone")
+        hazard = next(item for item in client.get("/hazards") if item["hazard_id"] == report["hazard_id"])
+        self.assertEqual(zone["zone_type"], "KEEP_OUT")
+        self.assertEqual(report["fusion_status"], "OPENED")
+        self.assertEqual(hazard["hazard_type"], "WORKER_INTRUSION")
+        self.assertEqual(hazard["severity"], "CRITICAL")
+        self.assertEqual(report["robot_status"], "ESTOP")
+        self.assertEqual(report["task_status"], "HELD")
+        self.assertEqual(report["proposal_status"], "HELD")
 
     def test_main_returns_success_for_completed_estop_roundtrip(self):
         with contextlib.redirect_stdout(io.StringIO()):
@@ -150,7 +243,7 @@ class HazardEStopE2EScriptTest(unittest.TestCase):
             )
         self.assertEqual(code, 0)
 
-    def test_scenario_rejects_hazard_after_motion_already_completed(self):
+    def test_scenario_rejects_observation_after_motion_already_completed(self):
         client = FakeBackendClient()
         original_get = client.get
 
