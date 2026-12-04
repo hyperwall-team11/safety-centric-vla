@@ -17,6 +17,10 @@ from perception_feed import WorkerFusion, sensor_payload
 
 SCENARIO_FILE = Path(__file__).resolve().parents[1] / "cameras/scenario_cctv.json"
 SCENARIO_SCENE = REPO_ROOT / "control/mujoco/models/scenario_scene.xml"
+PLANT_FILE = Path(__file__).resolve().parents[1] / "cameras/plant_cctv.json"
+PLANT_SCENE = REPO_ROOT / "control/mujoco/models/plant_scene.xml"
+# plant_scene.xml의 CCTV 2대가 바라보는 work_area_center 바디 위치
+PLANT_TARGET = (1.2, 0.0, 0.3)
 HAS_MUJOCO = importlib.util.find_spec("mujoco") is not None
 IDENTITY = [[1, 0, 0], [0, 1, 0], [0, 0, 1]]
 
@@ -149,18 +153,34 @@ class CameraCalibTests(unittest.TestCase):
                 with self.subTest(sensor=camera["sensor_id"], box=box):
                     self.assertLess(math.hypot(a["x"] - b["x"], a["y"] - b["y"]), 1e-3)
 
-    @unittest.skipUnless(HAS_MUJOCO, "mujoco is not installed")
-    def test_committed_scenario_file_matches_scene(self):
+    def assert_matches_scene(self, scene, path, source):
         # 장면 XML의 CCTV가 바뀌면 README 명령으로 파일을 다시 만들어야 한다.
-        expected = scene_calibration(SCENARIO_SCENE, ["cctv_1", "cctv_2"], 640, 480)
-        committed = json.loads(SCENARIO_FILE.read_text(encoding="utf-8"))
-        self.assertEqual(committed["source"], "control/mujoco/models/scenario_scene.xml")
+        expected = scene_calibration(scene, ["cctv_1", "cctv_2"], 640, 480)
+        committed = json.loads(path.read_text(encoding="utf-8"))
+        self.assertEqual(committed["source"], source)
         self.assertEqual(expected["source"], committed["source"])
         for want, got in zip(expected["cameras"], committed["cameras"], strict=True):
             self.assertEqual(want["sensor_id"], got["sensor_id"])
             for a, b in zip(want["position_m"] + sum(want["rotation_cam_to_world"], []),
                             got["position_m"] + sum(got["rotation_cam_to_world"], [])):
                 self.assertAlmostEqual(a, b, places=6)
+
+    @unittest.skipUnless(HAS_MUJOCO, "mujoco is not installed")
+    def test_committed_scenario_file_matches_scene(self):
+        self.assert_matches_scene(SCENARIO_SCENE, SCENARIO_FILE, "control/mujoco/models/scenario_scene.xml")
+
+    @unittest.skipUnless(HAS_MUJOCO, "mujoco is not installed")
+    def test_committed_plant_file_matches_scene(self):
+        self.assert_matches_scene(PLANT_SCENE, PLANT_FILE, "control/mujoco/models/plant_scene.xml")
+
+    def test_plant_cameras_look_at_the_work_area_centre(self):
+        # 두 CCTV 모두 targetbody로 작업 셀 중심을 본다. 영상 중심 광선이 그 높이에서 중심을 지나야 한다.
+        for sensor_id, camera in load_calibration(PLANT_FILE).items():
+            with self.subTest(camera=sensor_id):
+                calib = dict(camera, ground_plane_z_m=PLANT_TARGET[2])
+                point = ground_position([319, 239, 321, 240], 640, 480, calib)
+                self.assertAlmostEqual(point["x"], PLANT_TARGET[0], delta=0.03)
+                self.assertAlmostEqual(point["y"], PLANT_TARGET[1], delta=0.03)
 
 
 if __name__ == "__main__":
