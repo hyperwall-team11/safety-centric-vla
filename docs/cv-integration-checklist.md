@@ -63,6 +63,14 @@
 - [#64](https://github.com/hyperwall-team11/safety-centric-vla/issues/64)의 Sensor·Worker 전송은 [PR #78](https://github.com/hyperwall-team11/safety-centric-vla/pull/78)에 반영됐습니다. Apple Silicon CPU에서 실행한 창고 리허설과 GPU 환경에서의 HazardEvent 등록 검증은 별도 항목입니다.
 - [#63](https://github.com/hyperwall-team11/safety-centric-vla/issues/63)의 도구는 [PR #79](https://github.com/hyperwall-team11/safety-centric-vla/pull/79)와 [PR #80](https://github.com/hyperwall-team11/safety-centric-vla/pull/80)에 반영됐습니다. 논문 수치 갱신에는 지정한 렌더 원본과 Florence-2·RT-DETR 결과가 필요합니다.
 
+## Sensor·Worker 전송 및 GPU 통합 확인 (#64)
+
+2026-11-30 창고 리허설에서는 RT-DETR의 CCTV 02 작업자 검출부터 위험 등록, AMR 정지, 운영자 해제, 재개 후 도착까지 확인했습니다. 검증 기준은 `7b87b4e` 및 CV 안전 확인·복귀 관련 로컬 수정입니다. 현재 `develop`에서 GPU 연동 결과를 남기려면 아래 항목을 같은 실행에서 확인합니다.
+
+1. CUDA를 사용할 수 있는 ROS 2 환경에서 [창고 시연 안내](warehouse-presentation.md)의 절차에 따라 `WAREHOUSE_CV_DEVICE=cuda`를 설정합니다. Backend와 CCTV 발행·구독 노드를 같은 ROS 도메인으로 실행합니다.
+2. `WS /ws/state`의 `sensors`에서 CCTV 02의 `ONLINE` 상태와 증가하는 `last_frame_at`을 확인합니다. `GET /workers/snapshot`에서 최신 `observed_at`과 CCTV 02를 출처로 하는 작업자 정보를 확인합니다.
+3. 작업자 횡단을 실행하고 `GET /hazards`에서 CCTV 02의 탐지에 해당하는 `WORKER_INTRUSION` 및 `source_observation_ids`를 대조합니다. 사용한 커밋, 모델, 장치, 센서 및 위험 식별자와 결과를 #64에 기록합니다. 정지·복귀 검증 결과는 #158에도 연결합니다.
+
 ## 발표용 창고 낙상 확인
 
 CV 담당 범위는 CCTV 04 영상의 Florence-2 VLM 추론, 낙상자 위치 확인, 위험 이벤트 등록입니다.
