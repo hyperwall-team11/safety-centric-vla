@@ -35,7 +35,7 @@ button:not(.camera){border:1px solid #48636a;border-radius:5px;padding:8px 12px;
     <p id="result" role="status" class="muted">여섯 카메라와 작업자 검출기 준비 대기 중</p>
   </div>
   <div class="card">
-    <div class="heading"><h2>안전 이벤트</h2><button id="resolve" disabled>운영자 확인 및 위험 해제</button></div>
+    <div class="heading"><h2>안전 이벤트</h2><div><button id="resolve" disabled>운영자 확인 및 위험 해제</button> <button id="resume" disabled>운반 재개 승인</button></div></div>
     <p>
       <button id="inspect-fall" type="button">CCTV 04 낙상자 점검</button>
       <a id="fall-preview" href="/fall-preview.jpg" target="_blank" rel="noopener" hidden>검출 프레임</a>
@@ -115,12 +115,15 @@ async function refresh() {
       if (event.kind === 'release') addEvent(event.at, '운영자 확인 · 위험 신호 해제', event.at);
     }
     if (odom) $('odom').textContent = `${state.adapter ?? '대기'}  ·  ${odom.speed.toFixed(3)} m/s  ·  x=${odom.x.toFixed(2)} m`;
-    $('resolve').disabled = busy || !state.worker_clear || !hazards.some(h => h.status === 'OPEN' && h.hazard_type === 'WORKER_INTRUSION');
+    $('resolve').disabled = busy || !state.worker_clear || !hazards.some(h => ['OPEN', 'ACKNOWLEDGED'].includes(h.status) && h.hazard_type === 'WORKER_INTRUSION');
+    $('resume').disabled = busy || !state.worker_clear || state.adapter === 'ESTOP' ||
+      hazards.some(h => h.zone_id === '횡단진입구역' && h.status !== 'RESOLVED');
     showEvents();
   } catch {
     ready = false;
     $('health').textContent = '서비스 연결 확인 중';
     $('resolve').disabled = true;
+    $('resume').disabled = true;
   } finally {
     $('send').disabled = busy || !ready;
     setTimeout(refresh, 450);
@@ -169,7 +172,18 @@ $('resolve').onclick = async () => {
   $('resolve').disabled = true;
   try {
     await api('/resolve', {});
-    $('result').textContent = '위험 해제를 요청했습니다. 승인된 RESUME 경로가 연결될 때까지 AMR은 정지 상태입니다.';
+    $('result').textContent = '위험 해제 완료. 작업자 안전과 AMR 상태를 확인한 뒤 운반 재개 승인을 진행하세요.';
+  } catch (error) { $('result').textContent = error.message; }
+  finally { busy = false; }
+};
+
+$('resume').onclick = async () => {
+  busy = true;
+  $('resume').disabled = true;
+  $('result').textContent = 'RESUME 안전 평가 및 AMR 복귀 승인 중';
+  try {
+    const {evaluated, executed} = await api('/resume', {});
+    $('result').textContent = `RESUME 안전 평가 ${evaluated.status}${executed ? ' · 어댑터 복귀 명령 전달' : ''}`;
   } catch (error) { $('result').textContent = error.message; }
   finally { busy = false; }
 };

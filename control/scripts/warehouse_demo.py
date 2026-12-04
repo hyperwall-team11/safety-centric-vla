@@ -309,8 +309,24 @@ def make_handler(args, telemetry):
                         raise ValueError("작업자가 횡단을 끝낼 때까지 기다리세요.")
                     hazards = request(args.backend, "/hazards")
                     resolved = [request(args.backend, f"/hazards/{h['hazard_id']}/resolve", {"resolved_by": "OPERATOR"})
-                                for h in hazards if h["status"] == "OPEN" and h["zone_id"] == CROSSING]
+                                for h in hazards if h["status"] in {"OPEN", "ACKNOWLEDGED"}
+                                and h["zone_id"] == CROSSING]
                     return self.send_json({"resolved": resolved})
+                if self.path == "/resume":
+                    if not telemetry.snapshot()["worker_clear"]:
+                        raise ValueError("작업자가 횡단을 끝낼 때까지 기다리세요.")
+                    hazards = request(args.backend, "/hazards")
+                    if any(h["status"] != "RESOLVED" and h["zone_id"] == CROSSING for h in hazards):
+                        raise ValueError("횡단 구역의 위험을 먼저 운영자 확인으로 해제하세요.")
+                    tasks = request(args.backend, f"/task-orders?target_robot_id={AMR.robot_id}&status=HELD&order=desc")
+                    if not tasks:
+                        raise ValueError("복귀할 HELD 운반 작업이 없습니다.")
+                    task = tasks[0]
+                    proposal = request(args.backend, f"/task-orders/{task['task_id']}/resume-proposal", {})
+                    action = f"/action-proposals/{proposal['proposal_id']}"
+                    evaluated = request(args.backend, action + "/evaluate", {})
+                    executed = request(args.backend, action + "/execute", {}) if evaluated["status"] == "APPROVED" else None
+                    return self.send_json({"proposal": proposal, "evaluated": evaluated, "executed": executed})
                 return self.send_json({"error": "경로 없음"}, 404)
             except (ValueError, OSError, KeyError) as exc:
                 return self.send_json({"error": str(exc)}, 422)
