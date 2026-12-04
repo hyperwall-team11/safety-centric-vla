@@ -89,7 +89,8 @@ wait_until "$latest_pid" backend 35 http_ready "$BACKEND/health"
 "$PYTHON" "$DEMO" register --directory "$LOG"
 
 spawn bridge "$PYTHON" -c 'from mujoco_bridge.bridge_node import main; main()' --ros-args \
-  -p warehouse_demo:=true -p cctv_renderer:=threejs -p camera_hz:=5.0 -p "threejs_data:=$LOG/data"
+  -p warehouse_demo:=true -p cctv_renderer:=threejs \
+  -p "camera_hz:=${WAREHOUSE_CAMERA_HZ:-5.0}" -p "threejs_data:=$LOG/data"
 wait_until "$latest_pid" bridge 35 test -s "$LOG/data/scene.json"
 "$PYTHON" "$DEMO" calibration --directory "$LOG"
 
