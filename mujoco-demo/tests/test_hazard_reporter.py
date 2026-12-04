@@ -61,6 +61,15 @@ class HazardReporterTests(unittest.TestCase):
         self.assertEqual(trigger["observation_ids"], ["o2", "o3"])
         self.assertAlmostEqual(trigger["confidence"], 3 / 4)
 
+    def test_confidence_uses_latest_five_frames_from_triggering_camera(self):
+        tracker = IntrusionTracker()
+        for index, detected in enumerate([True, False, True, False, True, True]):
+            tracker.update("cctv_2", False, index)
+            trigger = tracker.update("cctv_1", detected, index)
+
+        self.assertEqual(trigger["sensor_id"], "cctv_1")
+        self.assertAlmostEqual(trigger["confidence"], 3 / 5)
+
     def test_other_camera_missing_the_worker_does_not_block_trigger(self):
         tracker = IntrusionTracker()
         tracker.update("cctv_2", False, 0.0)
