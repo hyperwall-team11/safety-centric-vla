@@ -84,6 +84,7 @@ PY
 spawn twin "$PYTHON" "$CONTROL/mujoco/twin_simulate.py"
 spawn backend env BACKEND_STORE=memory BACKEND_CTL_ROS_ENABLED=1 BACKEND_CTL_RESULT_API="$BACKEND" \
   BACKEND_PERCEPTION_SAFETY_ENABLED=1 BACKEND_TWIN_SIMULATION_ENABLED=1 \
+  BACKEND_TWIN_SIMULATE_TIMEOUT_SECONDS="${BACKEND_TWIN_SIMULATE_TIMEOUT_SECONDS:-5}" \
   "$PYTHON" -m uvicorn app.main:app --app-dir "$ROOT/backend" --host 127.0.0.1 --port 8017
 wait_until "$latest_pid" backend 35 http_ready "$BACKEND/health"
 "$PYTHON" "$DEMO" register --directory "$LOG"

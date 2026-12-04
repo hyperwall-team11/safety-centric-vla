@@ -34,9 +34,10 @@ CONTRACT_VERSION = "backend-ctl/0.2"
 COLLISION_RULE_ID = "rule-collision"
 TWIN_SIMULATION_ENABLED_ENV = "BACKEND_TWIN_SIMULATION_ENABLED"
 TWIN_SIMULATE_URL_ENV = "BACKEND_TWIN_SIMULATE_URL"
+TWIN_SIMULATE_TIMEOUT_ENV = "BACKEND_TWIN_SIMULATE_TIMEOUT_SECONDS"
 # 제어 계약 13장 기본 주소
 DEFAULT_TWIN_SIMULATE_URL = "http://127.0.0.1:8100/twin/simulate"
-# 제어 계약 13.2: 시간 제한 값은 ONT·백엔드가 정한다. #50 확정 전 잠정값이며 확정되면 그 값으로 바꾼다.
+# 제어 계약 13.2: 기본 시간 제한은 ONT·백엔드가 정한다. #50 확정 전 잠정값이며 배포 환경에서 재정의할 수 있다.
 TWIN_SIMULATE_TIMEOUT_SECONDS = 1.0
 # 시뮬레이션 대기 중 상태가 바뀌면 다시 시뮬레이션하는 최대 횟수(평가·실행 직전 각각). 넘으면 차단한다(13.3절).
 MAX_SIMULATION_ATTEMPTS = 2
@@ -70,9 +71,11 @@ class TwinSimulator(Protocol):
 class HttpTwinSimulator:
     """CTL MuJoCo ② 서비스 HTTP 클라이언트."""
 
-    def __init__(self, url: str | None = None, timeout_s: float = TWIN_SIMULATE_TIMEOUT_SECONDS):
+    def __init__(self, url: str | None = None, timeout_s: float | None = None):
         self._url = url
-        self.timeout_s = timeout_s
+        configured_timeout = getenv(TWIN_SIMULATE_TIMEOUT_ENV)
+        self.timeout_s = (timeout_s if timeout_s is not None else
+                          float(configured_timeout) if configured_timeout else TWIN_SIMULATE_TIMEOUT_SECONDS)
 
     @property
     def url(self) -> str:

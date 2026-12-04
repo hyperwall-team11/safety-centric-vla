@@ -21,6 +21,7 @@ from app.twin_simulation import (
     CONTRACT_VERSION,
     MAX_SIMULATION_ATTEMPTS,
     TWIN_SIMULATION_ENABLED_ENV,
+    TWIN_SIMULATE_TIMEOUT_ENV,
     HttpTwinSimulator,
     TwinSimulationError,
 )
@@ -519,6 +520,11 @@ def url(httpd):
 def test_http_client_posts_json(server):
     body = HttpTwinSimulator(url(server)).simulate({"snapshot_id": "snap-1"})
     assert body == {"result": "PASS", "snapshot_id": "snap-1"}
+
+
+def test_http_client_timeout_can_be_overridden_by_environment(monkeypatch):
+    monkeypatch.setenv(TWIN_SIMULATE_TIMEOUT_ENV, "5")
+    assert HttpTwinSimulator().timeout_s == 5.0
 
 
 def test_http_client_timeout_non_2xx_and_refused_raise(server):
