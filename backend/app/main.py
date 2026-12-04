@@ -771,11 +771,35 @@ def apply_ctl_ack_event(
         )
 
 
+def enqueue_ctl_result(proposal_id: str, report: AdapterResultReport) -> None:
+    """HTTP 반영 전에 CTL 최종 결과를 지속 저장소에 기록한다."""
+    with store.lock:
+        store.pending_ctl_results[proposal_id] = report
+
+
+def dequeue_ctl_result(proposal_id: str) -> None:
+    """결과 API가 수락하거나 영구 거부한 최종 결과를 보관함에서 제거한다."""
+    with store.lock:
+        store.pending_ctl_results.pop(proposal_id, None)
+
+
+def list_pending_ctl_results() -> list[tuple[str, AdapterResultReport]]:
+    """브리지 재시작 시 다시 전달할 결과 스냅샷을 반환한다."""
+    with store.lock:
+        return list(store.pending_ctl_results.items())
+
+
 action_dispatcher = create_action_dispatcher()
 if hasattr(action_dispatcher, "safety_event_handler"):
     action_dispatcher.safety_event_handler = apply_ctl_safety_event
 if hasattr(action_dispatcher, "ack_event_handler"):
     action_dispatcher.ack_event_handler = apply_ctl_ack_event
+if hasattr(action_dispatcher, "result_enqueue_handler"):
+    action_dispatcher.result_enqueue_handler = enqueue_ctl_result
+if hasattr(action_dispatcher, "result_dequeue_handler"):
+    action_dispatcher.result_dequeue_handler = dequeue_ctl_result
+if hasattr(action_dispatcher, "pending_result_provider"):
+    action_dispatcher.pending_result_provider = list_pending_ctl_results
 
 
 def start_action_dispatcher() -> None:

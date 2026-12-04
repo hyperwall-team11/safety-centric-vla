@@ -297,7 +297,7 @@ Backend는 5 Hz로 발행한다. CTL이 마지막 정상 heartbeat 후 1초 동�
 - HTTP `409`: 다른 결과가 이미 기록됐거나 안전 상태가 먼저 변경된 경우다. 재시도하지 않는다.
 - HTTP `422`: 계약 불일치다. 원본 CTL 이벤트와 변환 본문을 모두 기록하고 재시도하지 않는다.
 
-브리지 재시작을 고려해 미반영 RESULT는 메모리가 아닌 지속 저장소에 보존하는 것이 목표다. MVP 단계에서 인메모리 큐를 사용하면 프로세스 재시작 시 손실 가능성을 미구현 범위로 표시한다.
+브리지는 RESULT를 HTTP로 보내기 전에 Backend 저장소의 `pending_ctl_results`에 기록한다. HTTP `200` 또는 재시도하지 않는 `4xx`를 받은 뒤에만 해당 항목을 제거하며, 네트워크 오류와 HTTP `5xx`에서는 보존한다. 시작 훅이 반환된 뒤 백그라운드 Worker가 남은 항목을 주기적으로 다시 전송하므로 HTTP 서버 기동이 늦어져도 다음 재시도에서 반영한다. `BACKEND_STORE=redis` 운영 환경에서는 Backend 프로세스가 재시작되어도 미반영 RESULT를 복구하며, 기본 `memory` 저장소는 개발용이므로 프로세스 재시작 복구를 보장하지 않는다.
 
 ## 9. 상태 토픽
 
@@ -333,6 +333,7 @@ Backend는 5 Hz로 발행한다. CTL이 마지막 정상 heartbeat 후 1초 동�
 | Action 검증·멱등 실행 | - | 적합성 기준 | 구현 |
 | ACK·RESULT·HOLD·ESTOP 발행 | - | 코드 승인 | 구현 |
 | RESULT HTTP 변환·상태 반영 | 구현 | 상태 전이 승인 | 형식 검토 |
+| 미반영 RESULT Redis 보존·재시작 재전송 | 구현 | - | - |
 | E-Stop·Heartbeat | 발행 | 정책 승인 | 수신·Fail-Closed |
 
 ## 12. 현재 코드와의 차이
@@ -341,6 +342,7 @@ Backend는 5 Hz로 발행한다. CTL이 마지막 정상 heartbeat 후 1초 동�
 |---|---|---|
 | Backend 실행 | Mock adapter 전달 로그만 남김 | ROS 2 publish 브리지 연결 |
 | 실행 결과 | PR #24의 HTTP 결과 API | ROS 2 RESULT → HTTP 변환 |
+| 결과 재시도 | Redis에 미반영 RESULT 선저장 후 시작 시 재전송 | HTTP `200`·`4xx` 제거, 네트워크 오류·`5xx` 보존 |
 | Proposal 상태 | Backend 반환값은 `EXECUTING` | 전송 스냅샷은 `APPROVED` |
 | 좌표 | Backend `{x,y,z}` | CTL `[x,y,z]` 변환 |
 | Zone | `zone_id`만 제안에 유지 | `geometry.navigation_target` 필요 |

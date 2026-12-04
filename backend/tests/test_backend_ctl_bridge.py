@@ -2,6 +2,8 @@ import unittest
 from datetime import timedelta
 from threading import Event
 from types import SimpleNamespace
+from unittest.mock import MagicMock, patch
+from urllib import error
 
 from fastapi.testclient import TestClient
 
@@ -15,7 +17,7 @@ from app.ctl_bridge import (
     result_topic,
 )
 from app.main import app, seed_rules
-from app.models import ActionProposal, AdapterAckEvent, Robot, Zone, utc_now
+from app.models import ActionProposal, AdapterAckEvent, AdapterResultReport, Robot, Zone, utc_now
 from app.store import store
 
 
@@ -163,6 +165,106 @@ class BackendCtlBridgeTest(unittest.TestCase):
             "status": "SUCCEEDED",
             "detail": "목표 도달",
         })
+
+    def test_result_is_persisted_before_delivery_thread_starts(self) -> None:
+        calls = []
+        delivered = Event()
+        dispatcher = Ros2ActionDispatcher(
+            result_enqueue_handler=lambda proposal_id, report: calls.append(
+                (proposal_id, report.status)
+            )
+        )
+        dispatcher._proposal_robots["proposal-1"] = "robot-01"
+        message = SimpleNamespace(data=(
+            '{"kind":"RESULT","robot_id":"robot-01","proposal_id":"proposal-1",'
+            '"success":true,"message":"목표 도달"}'
+        ))
+
+        with patch.object(
+            dispatcher,
+            "_post_result",
+            side_effect=lambda *_args: delivered.set(),
+        ):
+            dispatcher._on_result(message)
+            self.assertTrue(delivered.wait(1))
+
+        self.assertEqual(calls, [("proposal-1", "SUCCEEDED")])
+
+    def test_transient_delivery_failure_keeps_persisted_result(self) -> None:
+        removed = []
+        dispatcher = Ros2ActionDispatcher(
+            result_dequeue_handler=removed.append,
+        )
+        report = AdapterResultReport(status="SUCCEEDED", detail="목표 도달")
+
+        with (
+            patch("app.ctl_bridge.request.urlopen", side_effect=error.URLError("offline")),
+            patch("app.ctl_bridge.time.sleep"),
+        ):
+            dispatcher._post_result("proposal-1", report)
+
+        self.assertEqual(removed, [])
+
+    def test_successful_delivery_removes_persisted_result(self) -> None:
+        removed = []
+        response = MagicMock()
+        response.__enter__.return_value.status = 200
+        dispatcher = Ros2ActionDispatcher(
+            result_dequeue_handler=removed.append,
+        )
+
+        with patch("app.ctl_bridge.request.urlopen", return_value=response):
+            dispatcher._post_result(
+                "proposal-1",
+                AdapterResultReport(status="SUCCEEDED"),
+            )
+
+        self.assertEqual(removed, ["proposal-1"])
+
+    def test_pending_results_are_redelivered_after_http_server_becomes_ready(self) -> None:
+        delivered = Event()
+        report = AdapterResultReport(status="FAILED", reason_code="TIMEOUT")
+        pending = [("proposal-1", report)]
+        attempts = 0
+
+        def deliver_after_startup(*_args):
+            nonlocal attempts
+            attempts += 1
+            if attempts >= 2:
+                pending.clear()
+                delivered.set()
+
+        dispatcher = Ros2ActionDispatcher(
+            pending_result_provider=lambda: list(pending),
+            result_recovery_interval_seconds=0.01,
+        )
+
+        with patch.object(
+            dispatcher,
+            "_post_result",
+            side_effect=deliver_after_startup,
+        ):
+            dispatcher._start_result_recovery()
+            try:
+                self.assertTrue(delivered.wait(1))
+            finally:
+                dispatcher._stop_result_recovery()
+
+        self.assertGreaterEqual(attempts, 2)
+
+    def test_result_recovery_worker_stops_without_pending_results(self) -> None:
+        dispatcher = Ros2ActionDispatcher(
+            pending_result_provider=list,
+            result_recovery_interval_seconds=0.01,
+        )
+
+        dispatcher._start_result_recovery()
+        worker = dispatcher._result_recovery_thread
+        dispatcher._stop_result_recovery()
+
+        self.assertIsNotNone(worker)
+        self.assertFalse(worker.is_alive())
+        self.assertIsNone(dispatcher._result_recovery_thread)
 
     def test_topic_segment_preserves_json_robot_id_rule(self) -> None:
         self.assertEqual(result_topic("robot-01"), "/adapter/robot_01/result")
