@@ -242,3 +242,17 @@ python fall_eval.py --camera <시연 로그>/data/scene.json --polygon '<FALL_ZO
 - 경고 단위: 각 묶음에서 연속 5장 창을 한 장씩 밀며 2장 이상이면 경고로 셉니다(발표 콘솔 규칙, `--window`·`--min-positive`로 변경). 프레임이 연속 촬영이라고 가정합니다.
 - `model_ms`는 잘라낸 프레임 한 장의 모델 호출 시간(평균, nearest-rank p95)입니다.
 - 결과는 넣은 프레임·카메라·구역에서만 유효합니다. 첫 측정(2026-11-30, CCTV 04 낙상 16장·정상 16장)은 [측정 기록](benchmarks/2026-11-30-cctv04-fall-eval.md)에 있습니다. 프레임 검출률 68.8%, 오경보 0%, 5장 중 2장 경고는 모든 창에서 났습니다.
+
+### AMR 전방 카메라 2D 검출 미리보기
+
+창고 시연을 띄운 상태에서 같은 ROS 도메인으로 아래 검출기를 실행합니다. `outputs/warehouse-deps`는 창고 시연 사전 준비에서 설치하는 Python 의존성 경로입니다.
+
+```bash
+cd control
+ROS_LOCALHOST_ONLY=1 ROS_DOMAIN_ID=73 OMP_NUM_THREADS=1 \
+  PYTHONPATH="$PWD/outputs/warehouse-deps" pixi run --frozen python ../mujoco-demo/ros_camera_detect.py \
+  --topic /amr_camera/image_raw --detector rtdetr --device cpu --model PekingU/rtdetr_r18vd \
+  --output outputs/amr-preview/detections.jsonl --preview-jpeg outputs/amr-preview/preview.jpg --preview-port 8083
+```
+
+대시보드의 **현장 CCTV → AMR 전방 작업자 감지**에서 처리된 영상과 작업자 박스를 봅니다. 이 미리보기는 2D 검출을 표시하며 거리 추정과 주행 판정에는 연결되지 않습니다.

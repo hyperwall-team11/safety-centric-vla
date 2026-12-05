@@ -17,6 +17,8 @@ import math
 import os
 import time
 from datetime import datetime, timezone
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from threading import Thread
 from pathlib import Path
 
 import rclpy
@@ -41,6 +43,35 @@ from perception_feed import (FEED_INTERVAL_SECONDS, SEND_MAX_RETRIES, LatestSend
 DEFAULT_TOPIC = "/cctv_1/image_raw"
 DEFAULT_MODELS = {"florence2": "microsoft/Florence-2-base", "rtdetr": "PekingU/rtdetr_r50vd"}
 DEFAULT_SCENE = Path(__file__).resolve().parents[1] / "control/mujoco/models/scenario_scene.xml"
+
+
+
+def serve_preview(path, port):
+    class Handler(BaseHTTPRequestHandler):
+        def do_GET(self):
+            if self.path.split("?", 1)[0] != "/preview.jpg":
+                return self.send_error(404)
+            try:
+                with path.open("rb") as file:
+                    if time.time() - os.fstat(file.fileno()).st_mtime > 3.0:
+                        return self.send_error(503, "Detection preview is stale")
+                    body = file.read()
+            except FileNotFoundError:
+                return self.send_error(503, "Detection preview is warming up")
+            self.send_response(200)
+            self.send_header("Content-Type", "image/jpeg")
+            self.send_header("Cache-Control", "no-store")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+        def log_message(self, format, *args):
+            pass
+
+    server = ThreadingHTTPServer(("127.0.0.1", port), Handler)
+    thread = Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    return server
 
 
 def fixed_cameras(topics, calibration_path=None, scene_path=DEFAULT_SCENE):
@@ -71,8 +102,9 @@ def write_detection_preview(path, image, record):
     draw = ImageDraw.Draw(preview)
     stamp = record["stamp"]
     sim_time = stamp["sec"] + stamp["nanosec"] / 1e9
-    draw.rectangle((8, 8, 158, 29), fill="#10252c")
-    draw.text((14, 12), f"CCTV 02  T+{sim_time:07.2f}s", fill="white")
+    camera_label = record["sensor_id"].upper().replace("_", " ")
+    draw.rectangle((8, 8, 184, 29), fill="#10252c")
+    draw.text((14, 12), f"{camera_label}  T+{sim_time:07.2f}s", fill="white")
     danger = (record.get("hazard") or {}).get("in_keep_out", False)
     color = "#ff674d" if danger else "#63e7b5"
     for person in record["people"]:
@@ -116,7 +148,7 @@ class TopicStats:
 
 class CameraDetector(Node):
     def __init__(self, detector, args):
-        super().__init__("cv_camera_detector")
+        super().__init__("cv_camera_detector" if args.preview_port is None else f"cv_preview_{args.preview_port}")
         self.detector = detector
         self.args = args
         self.output = args.output
@@ -423,6 +455,7 @@ def main():
     parser.add_argument("--detector", choices=sorted(DETECTORS), default="florence2")
     parser.add_argument("--device", choices=("cpu", "cuda", "mps"), default="cuda")
     parser.add_argument("--preview-jpeg", type=Path, help="atomically replace a preview of the processed frame")
+    parser.add_argument("--preview-port", type=int, help="serve the recent preview over local HTTP")
     parser.add_argument("--model", help="model id or local path (default depends on --detector)")
     parser.add_argument("--output", type=Path, default=Path("vlm_results/ros_camera.jsonl"))
     stop = parser.add_mutually_exclusive_group()
@@ -484,6 +517,8 @@ def main():
     if args.hazard_zone_id:
         args.hazard = {"client": client, "zone_id": args.hazard_zone_id, "robot_ids": args.robot_id,
                        "ring": keep_out_ring(client.zone(args.hazard_zone_id))}
+    if args.preview_port is not None and (args.preview_jpeg is None or not 1 <= args.preview_port <= 65535):
+        parser.error("--preview-port requires --preview-jpeg and a valid TCP port")
     if args.preview_jpeg is not None and len(args.topic) != 1:
         parser.error("--preview-jpeg requires one camera topic")
     if args.device == "cpu" and args.detector != "rtdetr":
@@ -504,7 +539,11 @@ def main():
     rclpy.init()
     node = None
     executor = MultiThreadedExecutor(num_threads=2)
+    preview_server = None
     try:
+        if args.preview_port is not None:
+            args.preview_jpeg.unlink(missing_ok=True)
+            preview_server = serve_preview(args.preview_jpeg, args.preview_port)
         node = CameraDetector(detector, args)
         executor.add_node(node)
         while rclpy.ok() and not node.finished:
@@ -516,6 +555,9 @@ def main():
             node.stop_reason = "error"
         raise
     finally:
+        if preview_server is not None:
+            preview_server.shutdown()
+            preview_server.server_close()
         executor.shutdown()
         if node is not None:
             node.close()
