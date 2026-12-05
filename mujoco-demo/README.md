@@ -75,7 +75,7 @@ python ros_camera_detect.py \
 
 30프레임 확인 후 `--max-frames 30` 대신 `--duration-seconds 60`으로 실행하면 첫 수신부터 최소 60초 구간을 확인할 수 있습니다. 결과 JSONL과 함께 `ros_camera.summary.json` 같은 요약 파일에 처리 건수, 로컬 처리율, 처리 지연 p95, 대기 지연 p95, 교체·폐기 건수가 기록됩니다. `received_callbacks`는 Python 콜백에 도착한 건수여서 DDS에서 이미 버린 프레임까지 세지는 못합니다. 원래 ROS 시각은 `stamp`에, 수신 UTC는 `received_at_utc`에 별도 기록합니다. 두 시계가 같다고 가정하지 않으며 로컬 대기 시간은 네트워크·촬영부터의 전체 지연이 아닙니다.
 
-다른 영상 토픽은 `/cctv_2/image_raw`, `/robot/head_camera/image_raw`입니다. 각 카메라의 `.../camera_info`와 TF, 정답 비교용 `/sim/worker_pose`·`/sim/worker_in_keep_out`도 CTL 브리지가 발행합니다. `--topic`을 여러 번 주면 여러 카메라를 한 탐지기로 번갈아 처리합니다(아래 "여러 카메라와 미탐지 프레임 저장"). Florence-2 `<OD>`가 신뢰도 점수를 내지 않으면 `pending_confidence=true`로 표시하며, 안전 판정용 `Observation`·`HazardEvent`를 발행하지 않습니다. ROS 2 카메라 입력부터 모델 출력까지의 실제 동작·처리율은 아직 측정하지 않았습니다.
+다른 영상 토픽은 `/cctv_2/image_raw`입니다. 각 카메라의 `.../camera_info`와 TF, 정답 비교용 `/sim/worker_pose`·`/sim/worker_in_keep_out`도 CTL 브리지가 발행합니다. `--topic`을 여러 번 주면 여러 카메라를 한 탐지기로 번갈아 처리합니다(아래 "여러 카메라와 미탐지 프레임 저장"). Florence-2 `<OD>`가 신뢰도 점수를 내지 않으면 `pending_confidence=true`로 표시하며, 안전 판정용 `Observation`·`HazardEvent`를 발행하지 않습니다. ROS 2 카메라 입력부터 모델 출력까지의 실제 동작·처리율은 아직 측정하지 않았습니다.
 
 ### 탐지기 선택
 

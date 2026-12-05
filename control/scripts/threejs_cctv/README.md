@@ -33,9 +33,7 @@ node render.mjs --data ../../outputs/threejs_warehouse/data --out ../../outputs/
 ```
 
 TIAGo는 도크(12.5, 0)에서 1초에 출발해 x통로를 0.5 m/s로 서쪽 주행하고 x=5.0에서 멈춘다(`SCENE_ROBOT`).
-고정 시나리오라 안전 판정(ESTOP)을 반영하지 않는다. 머리를 0.35 rad 숙인 탑재 카메라 `head_camera`도 함께 렌더하며,
-이동 카메라라 `scene.json`·`cameras.json`의 `camera_tracks.head_camera`에 프레임별 위치·회전(MuJoCo 카메라 축)과
-로봇 자기 위치(`base`: x, y, yaw)를 남긴다. 작업자 탐지·위험도 판정은 CV 파트에서 이 영상과 트랙을 입력으로 쓴다.
+고정 시나리오라 안전 판정(ESTOP)을 반영하지 않는다.
 `render.mjs`는 `--cameras`를 주지 않으면 장면의 모든 카메라를 렌더한다. 바닥 라이트맵은 아직 굽지 않았다.
 
 ### 브리지 실시간 렌더 → ROS 2 토픽 (#55)

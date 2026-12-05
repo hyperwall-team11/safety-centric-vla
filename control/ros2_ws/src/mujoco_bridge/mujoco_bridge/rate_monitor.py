@@ -16,7 +16,6 @@ from sensor_msgs.msg import Image, JointState
 TOPICS = [
     ("/cctv_1/image_raw", Image, qos_profile_sensor_data),
     ("/cctv_2/image_raw", Image, qos_profile_sensor_data),
-    ("/robot/head_camera/image_raw", Image, qos_profile_sensor_data),
     ("/joint_states", JointState, 10),
     ("/odom", Odometry, 10),
 ]
