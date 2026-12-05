@@ -76,6 +76,7 @@ export const api = {
   health: () => request<{ status: string }>("/health"),
   authStatus: () => request<AuthStatus>("/auth/me"),
   robots: () => request<Robot[]>("/robots"),
+  physicalObjects: () => request<{ movable: boolean; pose: Robot["pose"]; updated_at: string }[]>("/physical-objects"),
   zones: () => request<Zone[]>("/zones"),
   tasks: (status?: string) => request<TaskOrder[]>(`/task-orders?order=desc${status ? `&status=${status}` : ""}`),
   task: (taskId: string) => request<TaskOrder>(`/task-orders/${taskId}`),
@@ -90,9 +91,9 @@ export const api = {
     throw e;
   }),
 
-  previewTask: (instruction: string) => post<TaskOrderPreview>("/task-orders/preview", { instruction }),
-  createTask: (instruction: string) =>
-    post<TaskOrder>("/task-orders/from-natural-language", { instruction }, { "Idempotency-Key": crypto.randomUUID() }),
+  previewTask: (instruction: string, frame_id?: string) => post<TaskOrderPreview>("/task-orders/preview", { instruction, frame_id }),
+  createTask: (instruction: string, frame_id?: string) =>
+    post<TaskOrder>("/task-orders/from-natural-language", { instruction, frame_id }, { "Idempotency-Key": crypto.randomUUID() }),
   createProposal: (taskId: string, speedLimit?: number) =>
     post<ActionProposal>(`/task-orders/${taskId}/action-proposals`, speedLimit ? { speed_limit: speedLimit } : {}),
   evaluate: (proposalId: string) => post<ActionProposal>(`/action-proposals/${proposalId}/evaluate`),

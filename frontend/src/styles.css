@@ -570,3 +570,21 @@ tbody tr.selected { background: rgba(0, 113, 227, .07); box-shadow: inset 3px 0 
 
 .fall-warning { color: #6a3706; background: #fff3d9; border: 1px solid #eab768; }
 .fall-warning small, .fall-warning a { color: #71430e; }
+
+.map-mode { display: flex; gap: 3px; padding: 3px; background: #eaf0fa; border-radius: 8px; }
+.map-mode button { min-height: 24px; padding: 3px 8px; border: 0; border-radius: 5px; background: transparent; color: #465a76; font-size: 11px; }
+.map-mode button[aria-pressed="true"] { background: #fff; color: #145caa; }
+.warehouse-twin { display: flex; flex: 1; flex-direction: column; min-width: 0; gap: 8px; }
+.warehouse-twin-map { position: relative; flex: 1; min-height: 315px; overflow: hidden; border: 1px solid #dce7f6; border-radius: 11px; background: #e9f0fa; }
+.warehouse-twin-canvas { position: absolute; inset: 0; touch-action: none; }
+.warehouse-twin-canvas canvas { display: block; }
+.warehouse-twin-camera, .warehouse-twin-zoom { position: absolute; z-index: 1; }
+.warehouse-twin-camera { top: 10px; left: 10px; display: flex; flex-wrap: wrap; align-items: center; gap: 5px; padding: 4px 7px; color: #354b68; background: #ffffffec; border-radius: 7px; font-size: 11px; }
+.warehouse-twin-camera select { padding: 3px 6px; font-size: 11px; }
+.warehouse-twin-zoom { right: 10px; bottom: 10px; display: grid; gap: 3px; }
+.warehouse-twin-zoom button { width: 32px; min-height: 29px; padding: 0; border-radius: 6px; color: #254466; background: #fff; font-size: 17px; }
+.warehouse-twin-legend { display: flex; flex-wrap: wrap; gap: 5px 10px; color: #4c607b; font-size: 10px; }
+
+.warehouse-twin-command { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; color: #465a76; font-size: 11px; }
+.warehouse-twin-command select { padding: 3px 6px; font-size: 11px; }
+#request { scroll-margin-top: 110px; }

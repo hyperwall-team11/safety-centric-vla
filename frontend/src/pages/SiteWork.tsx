@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { Link } from "react-router-dom";
+import { Link, useLocation } from "react-router-dom";
 import { ApiError, NetworkError, api } from "../api/client";
 import { explainTaskError, type TaskErrorView } from "../api/taskError";
 import type { TaskOrderPreview } from "../api/types";
@@ -26,7 +26,14 @@ const noop = () => Promise.resolve(undefined);
  * → 같은 화면에서 안전 검증(위반 위치를 지도에 표시) → 승인 시 실행.
  */
 export function SiteWork() {
-  const [instruction, setInstruction] = useState("");
+  const location = useLocation();
+  const mapDraft = location.state as { mapInstruction?: unknown; mapFrame?: unknown } | null;
+  const mapInstruction = mapDraft?.mapInstruction;
+  const [draftFrame, setDraftFrame] = useState(typeof mapDraft?.mapFrame === "string" ? mapDraft.mapFrame : undefined);
+  const [instruction, setInstruction] = useState(typeof mapInstruction === "string" ? mapInstruction : "");
+  useEffect(() => {
+    if (typeof mapInstruction === "string") document.getElementById("request")?.scrollIntoView({ block: "start" });
+  }, [mapInstruction]);
   const [preview, setPreview] = useState<TaskOrderPreview>();
   const [error, setError] = useState<TaskErrorView>();
   const [busy, setBusy] = useState(false);
@@ -73,11 +80,13 @@ export function SiteWork() {
     if (taskId) return; // 진행 중인 작업이 있으면 지도 선택으로 명령을 바꾸지 않는다.
     setPickedRobot(robotId);
     setPickedZone(zoneId);
+    setDraftFrame(undefined);
     setInstruction(compose(robotId, zoneId));
     setPreview(undefined);
   };
   const applyPreset = (instruction: string) => {
     if (taskId) return;
+    setDraftFrame(undefined);
     setInstruction(instruction);
     setPickedRobot(undefined);
     setPickedZone(undefined);
@@ -111,6 +120,7 @@ export function SiteWork() {
     }
   };
   const reset = () => {
+    setDraftFrame(undefined);
     setTaskId(undefined); setPreview(undefined); setInstruction(""); setPickedRobot(undefined); setPickedZone(undefined); setError(undefined);
   };
 
@@ -147,7 +157,7 @@ export function SiteWork() {
           </ol>
         </header>
 
-        <form className="command-bar" onSubmit={(e) => { e.preventDefault(); if (instruction.trim()) run(async () => setPreview(await api.previewTask(instruction)), true); }}>
+        <form className="command-bar" onSubmit={(e) => { e.preventDefault(); if (instruction.trim()) run(async () => setPreview(await api.previewTask(instruction, draftFrame)), true); }}>
           <input value={instruction} disabled={Boolean(taskId)} onChange={(e) => { setInstruction(e.target.value); setPreview(undefined); }}
                  placeholder="지도에서 로봇과 구역을 누르거나, 예: robot-01 로봇을 A구역으로 이동해" aria-label="자연어 명령" />
           {taskId
@@ -186,7 +196,7 @@ export function SiteWork() {
             </dl>
             {!taskId && (
               <button className="primary" disabled={busy} onClick={() => run(async () => {
-                const created = await api.createTask(instruction);
+                const created = await api.createTask(instruction, draftFrame);
                 await api.createProposal(created.task_id);
                 setTaskId(created.task_id);
               })}>이대로 작업 만들고 안전 검증 받기</button>

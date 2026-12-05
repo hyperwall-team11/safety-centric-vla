@@ -1,29 +1,27 @@
 import { Link } from "react-router-dom";
 import type { HazardEvent } from "../api/types";
-import { usePolling } from "../hooks/usePolling";
 import { Icon } from "./Icon";
 import { time } from "./ui";
 
 const FALL_STATUS = import.meta.env.VITE_FALL_STATUS_URL ?? "/warehouse-fall-status";
 
-type FallInspection = {
+export type FallInspection = {
   hazard_id: string | null;
   sensor_id: string;
   positive_frames: number;
   frame_count: number;
   detected_at: string;
+  observations?: { boxes: { ground?: { x: number; y: number; z: number } }[] }[];
 };
 
-async function latestFallInspection(): Promise<FallInspection | null> {
+export async function latestFallInspection(): Promise<FallInspection | null> {
   const response = await fetch(FALL_STATUS, { cache: "no-store", signal: AbortSignal.timeout(4500) });
   if (!response.ok) throw new Error("낙상 점검 결과를 불러올 수 없습니다.");
   const status: { fall: FallInspection | null } = await response.json();
   return status.fall;
 }
 
-export function FallWarning({ hazards }: { hazards?: HazardEvent[] }) {
-  const inspection = usePolling(latestFallInspection, 3000, false);
-  const fall = inspection.data;
+export function FallWarning({ hazards, inspection: fall }: { hazards?: HazardEvent[]; inspection?: FallInspection | null }) {
   if (!fall || fall.positive_frames < 1) return null;
 
   const hazard = hazards?.find((item) => item.hazard_id === fall.hazard_id);
