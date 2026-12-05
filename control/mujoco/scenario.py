@@ -23,7 +23,6 @@ CAMERAS = {
     "cctv_4": ("cctv_4", "/cctv_4", "world"),
     "cctv_5": ("cctv_5", "/cctv_5", "world"),
     "amr_camera": ("amr_camera", "/amr_camera", "amr_01/base_link"),
-    "head_camera": ("head_camera", "/robot/head_camera", "base_link"),
 }
 
 DEFAULT_CAMERAS = tuple(sensor for sensor in CAMERAS if sensor not in {"cctv_3", "cctv_4", "cctv_5", "amr_camera"})

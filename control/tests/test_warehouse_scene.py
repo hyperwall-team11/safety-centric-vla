@@ -109,12 +109,11 @@ def test_threejs_export_accepts_warehouse_scene(tmp_path):
     subprocess.run([sys.executable, str(EXPORT), "--out", str(tmp_path), "--duration", "6", "--fps", "2",
                     "--scene", SCENE.name], check=True)
     meta = json.loads((tmp_path / "scene.json").read_text())
-    assert set(meta["cameras"]) == {"cctv_1", "cctv_2", "head_camera"}
-    assert meta["cameras"]["head_camera"]["moving"] and not meta["cameras"]["cctv_1"]["moving"]
+    assert set(meta["cameras"]) == {"cctv_1", "cctv_2"}
+    assert all(not camera["moving"] for camera in meta["cameras"].values())
     assert meta["scene"] == SCENE.name and len(meta["workers"]) == 3
-    # 로봇 탑재 카메라: 프레임마다 자세와 로봇 자기 위치. 로봇은 도크에서 서쪽(-x)으로 주행한다
-    track = meta["camera_tracks"]["head_camera"]
-    assert len(track) == meta["frames"] == 12
-    xs = [f["base"][0] for f in track]
-    assert xs[0] > 12.4 and xs[-1] < xs[0] - 1.5 and all(b <= a + 1e-3 for a, b in zip(xs, xs[1:]))  # 출발 전 바퀴 접촉 흔들림 < 1 mm
-    assert all(abs(f["pos"][0] - f["base"][0]) < 0.5 and 1.0 < f["pos"][2] < 1.5 for f in track)
+    assert meta["frames"] == 12
+    samples = np.loadtxt(tmp_path / "truth.csv", delimiter=",", skiprows=1, usecols=8)
+    xs = samples[::len(meta["workers"])]
+    assert xs[0] > 12.4 and xs[-1] < xs[0] - 1.5
+    assert np.all(np.diff(xs) <= 1e-3)

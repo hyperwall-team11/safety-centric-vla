@@ -65,7 +65,6 @@ WAREHOUSE_WORKERS = [
             (6.0, -3.25, 3.0),   # 남동 보조 통로 안 (두 대 모두 가려짐)
             (1.0, -3.25, 0.0),   # 보조 통로 입구 → y통로
             (0.7, -0.5, 2.0),    # 십자 교차로 진입 (두 대 모두 보임)
-            (4.5, -0.25, 2.0),   # x통로에서 멈춰 선 로봇 정면까지 접근 (head_camera 근접 장면, 로봇 중심과 약 0.5 m)
             (1.0, -0.9, 0.0),    # y통로로 되돌아와
             (1.0, -3.25, 0.0),   # 보조 통로 입구 (반복 시 랙을 가로지르지 않게)
         ],
@@ -83,10 +82,8 @@ WAREHOUSE_WORKERS = [
 # 장면별 작업자 경로 (없는 장면은 WORKERS)
 SCENE_WORKERS = {"warehouse_scene.xml": WAREHOUSE_WORKERS}
 # 장면별 로봇 주행: start초에 출발해 speed(m/s)로 직진, x가 stop_x 이하가 되면 정지.
-# head_tilt(rad, 음수가 아래)로 머리 카메라(head_camera)를 통로 바닥 쪽으로 숙인다. 없는 장면은 제자리 회전만.
 # 주행은 영상 데이터용 고정 시나리오이며 안전 판정(ESTOP 등)을 반영하지 않는다.
-SCENE_ROBOT = {"warehouse_scene.xml": {"start": 1.0, "speed": 0.5, "stop_x": 5.0, "head_tilt": -0.35}}
-ROBOT_CAMERA = "head_camera"
+SCENE_ROBOT = {"warehouse_scene.xml": {"start": 1.0, "speed": 0.5, "stop_x": 5.0}}
 
 
 def drive_robot(sim, motion):
@@ -173,7 +170,7 @@ class Skinner:
         return out
 
 
-def export_static(m, d, out: Path, workers_cfg=WORKERS, robot_camera=False, live_moving_cameras=()):
+def export_static(m, d, out: Path, workers_cfg=WORKERS, live_moving_cameras=()):
     out.mkdir(parents=True, exist_ok=True)
     geoms, meshes = [], {}
     for g in range(m.ngeom):
@@ -211,9 +208,9 @@ def export_static(m, d, out: Path, workers_cfg=WORKERS, robot_camera=False, live
     cams = {}
     fixed = tuple(sensor for sensor in ("cctv_1", "cctv_2", "cctv_3", "cctv_4", "cctv_5")
                   if mujoco.mj_name2id(m, mujoco.mjtObj.mjOBJ_CAMERA, sensor) >= 0)
-    for sensor in fixed + ((ROBOT_CAMERA,) if robot_camera else ()) + tuple(live_moving_cameras):
+    for sensor in fixed + tuple(live_moving_cameras):
         cid = m.camera(CAMERAS[sensor][0]).id
-        cams[sensor] = {"moving": sensor == ROBOT_CAMERA or sensor in live_moving_cameras,"pos": d.cam_xpos[cid].tolist(), "mat": d.cam_xmat[cid].tolist(),
+        cams[sensor] = {"moving": sensor in live_moving_cameras,"pos": d.cam_xpos[cid].tolist(), "mat": d.cam_xmat[cid].tolist(),
                         "fovy": float(m.cam_fovy[cid]), "width": 640, "height": 480,
                         "frame_id": f"camera_{sensor}"}
 
@@ -289,10 +286,10 @@ class FramePacker:
         return b"".join(parts), states
 
 
-def prepare(m, d, out: Path, worker1_script=None, workers_cfg=WORKERS, robot_camera=False, live_moving_cameras=(),
+def prepare(m, d, out: Path, worker1_script=None, workers_cfg=WORKERS, live_moving_cameras=(),
             worker_scripts=None):
     """정적 장면(scene.json 내용)과 FramePacker를 만든다. 작업자 1은 worker1_script(없으면 workers_cfg[0])로 둔다.
-    workers_cfg: 현장별 작업자 설정(SCENE_WORKERS), robot_camera: 로봇 탑재 카메라를 장면에 포함할지.
+    workers_cfg: 현장별 작업자 설정(SCENE_WORKERS).
     worker1_script=False이면 작업자 1을 지금 자리에 둔다(브리지에서 작업자 이동을 끈 경우).
 
     반환한 meta에 frames·fps·ngeom_export를 채워 scene.json으로 쓴다.
@@ -306,7 +303,7 @@ def prepare(m, d, out: Path, worker1_script=None, workers_cfg=WORKERS, robot_cam
         (worker1_script or WorkerScript(waypoints=workers_cfg[0]["waypoints"],
                                         speed=workers_cfg[0]["speed"])).apply(m, d)
     mujoco.mj_forward(m, d)
-    meta = export_static(m, d, out, workers_cfg, robot_camera=robot_camera,
+    meta = export_static(m, d, out, workers_cfg,
                          live_moving_cameras=live_moving_cameras)
     if live_moving_cameras:
         meta["live_moving_cameras"] = list(live_moving_cameras)
@@ -348,20 +345,14 @@ def main():
     elif args.plant != "bare" and args.scene != "plant_scene.xml":
         p.error("--scene은 --plant bare와 함께 써야 합니다 (full·arms는 공장 장면을 직접 만든다)")
 
-    # motion: 팔·AMR 동작(PlantMotion, --plant full·arms). robot_motion: 이동 카메라 로봇 경로(물류창고 장면)
+    # motion: 팔·AMR 동작(PlantMotion, --plant full·arms). robot_motion: TIAGo 주행 경로(물류창고 장면)
     sim, motion = build_sim(args.plant, args.scene)
     m, d = sim.model, sim.data
     workers_cfg = SCENE_WORKERS.get(args.scene, WORKERS)
     worker1 = WorkerScript(waypoints=workers_cfg[0]["waypoints"], speed=workers_cfg[0]["speed"])
     robot_motion = SCENE_ROBOT.get(args.scene)
-    if robot_motion:
-        d.ctrl[m.actuator("head_2_joint_position").id] = robot_motion["head_tilt"]
-        d.qpos[m.jnt_qposadr[m.joint("head_2_joint").id]] = robot_motion["head_tilt"]
-    meta, packer = prepare(m, d, args.out, worker1, workers_cfg=workers_cfg, robot_camera=bool(robot_motion))
+    meta, packer = prepare(m, d, args.out, worker1, workers_cfg=workers_cfg)
     print(f"스키닝 최대 오차 {packer.skin_error * 1000:.2f} mm")
-    # 이동 카메라는 프레임마다 위치·회전(cam→world, MuJoCo 카메라 축)과 로봇 자기 위치(오도메트리 x, y, yaw)를 남긴다
-    track = []
-    robot_cam = m.camera(CAMERAS[ROBOT_CAMERA][0]).id if robot_motion else None
 
     n = int(round(args.duration * args.fps))
     dt = 1.0 / args.fps
@@ -386,9 +377,6 @@ def main():
             states = [worker1.apply(m, d)]
             frame, extra_states = packer.pack(m, d, sim.time)  # 추가 작업자를 옮기고 mj_forward까지 한다
             states += extra_states
-            if robot_motion:
-                track.append({"pos": d.cam_xpos[robot_cam].tolist(), "mat": d.cam_xmat[robot_cam].tolist(),
-                              "base": list(sim.pose())})
             fb.write(frame)
             rx, ry, _ = sim.pose()
             for k, (x, y, yaw) in enumerate(states):
@@ -397,8 +385,6 @@ def main():
                             f"{rx:.4f}", f"{ry:.4f}"])
 
     meta.update({"frames": n, "fps": args.fps, "scene": args.scene})
-    if robot_motion:
-        meta["camera_tracks"] = {ROBOT_CAMERA: track}
     (args.out / "scene.json").write_text(json.dumps(meta))
     print(f"{n} 프레임, 작업자 {len(meta['workers'])}명 → {args.out}")
 

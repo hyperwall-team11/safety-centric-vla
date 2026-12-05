@@ -5,6 +5,7 @@ import { Layout } from "./components/Layout";
 import { Dashboard } from "./pages/Dashboard";
 import { ProposalDetail, ProposalList } from "./pages/Proposals";
 import { Hazards } from "./pages/Hazards";
+import { PlantCctv } from "./pages/PlantCctv";
 import { SiteWork } from "./pages/SiteWork";
 import { EStop } from "./pages/EStop";
 import { Logs } from "./pages/Logs";
@@ -23,6 +24,7 @@ createRoot(document.getElementById("root")!).render(
           <Route path="proposals/:taskId" element={<ProposalDetail />} />
           <Route path="hazards" element={<Hazards />} />
           <Route path="site" element={<SiteWork />} />
+          <Route path="site/plant" element={<PlantCctv />} />
           <Route path="estop" element={<EStop />} />
           <Route path="logs" element={<Logs />} />
         </Route>

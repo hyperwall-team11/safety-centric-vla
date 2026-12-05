@@ -12,12 +12,12 @@ type CameraInfo = { sensor_id: string; last_frame_at: number | null };
 type State = "connecting" | "live" | "stale" | "offline";
 
 /** 연결이 잠시 끊겨도 마지막으로 확인한 카메라 목록을 유지한다. */
-function useCameraStatus() {
+function useCameraStatus(baseUrl: string) {
   const [cameras, setCameras] = useState<CameraInfo[]>([]);
   const [reachable, setReachable] = useState<boolean>();
   useEffect(() => {
     let alive = true;
-    const load = () => fetch(`${CCTV_BASE}/cameras`)
+    const load = () => fetch(`${baseUrl}/cameras`)
       .then((r) => (r.ok ? r.json() : Promise.reject()))
       .then((cameras: CameraInfo[]) => {
         if (!alive) return;
@@ -28,15 +28,15 @@ function useCameraStatus() {
     load();
     const t = window.setInterval(load, CAMERA_POLL_MS);
     return () => { alive = false; window.clearInterval(t); };
-  }, []);
+  }, [baseUrl]);
   return { cameras, reachable };
 }
 
-function CameraTile({ sensorId, info, reachable }: { sensorId: string; info: CameraInfo; reachable: boolean }) {
+function CameraTile({ baseUrl, sensorId, info, reachable }: { baseUrl: string; sensorId: string; info: CameraInfo; reachable: boolean }) {
   const [imageState, setImageState] = useState<{ url: string; loaded: boolean }>();
   const frameTime = info.last_frame_at;
   const snapshotUrl = frameTime === null ? undefined
-    : `${CCTV_BASE}/snapshot/${encodeURIComponent(sensorId)}?frame=${frameTime}`;
+    : `${baseUrl}/snapshot/${encodeURIComponent(sensorId)}?frame=${frameTime}`;
   const age = frameTime === null ? undefined : Date.now() / 1000 - frameTime;
   const failed = imageState?.url === snapshotUrl && imageState?.loaded === false;
   const state: State = !reachable || failed ? "offline"
@@ -56,7 +56,6 @@ function CameraTile({ sensorId, info, reachable }: { sensorId: string; info: Cam
         <div className="cctv-empty">
           <span className="camera-reticle" />
           <span>{state === "offline" ? "CCTV 스트림에 연결할 수 없습니다" : state === "stale" ? "최근 영상이 들어오지 않습니다" : "영상을 기다리는 중"}</span>
-          {state === "offline" && <small><code>pixi run cctv-stream</code></small>}
         </div>
       )}
       <figcaption><span className="cctv-dot" />{sensorId}<em>{label}</em></figcaption>
@@ -64,19 +63,19 @@ function CameraTile({ sensorId, info, reachable }: { sensorId: string; info: Cam
   );
 }
 
-export function CctvView() {
-  const { cameras, reachable } = useCameraStatus();
+export function CctvView({ baseUrl = CCTV_BASE }: { baseUrl?: string }) {
+  const { cameras, reachable } = useCameraStatus(baseUrl);
   if (reachable === undefined) return <p>CCTV 목록을 불러오는 중입니다.</p>;
   if (cameras.length === 0) {
     return reachable
       ? <p>CCTV 서버에 등록된 카메라가 없습니다.</p>
-      : <p>CCTV 목록을 불러올 수 없습니다. <code>pixi run cctv-stream</code></p>;
+      : <p>CCTV 서버에 연결할 수 없습니다.</p>;
   }
 
   return (
     <div className="cctv-grid">
       {cameras.map((camera) => (
-        <CameraTile key={camera.sensor_id} sensorId={camera.sensor_id} info={camera} reachable={reachable} />
+        <CameraTile key={camera.sensor_id} baseUrl={baseUrl} sensorId={camera.sensor_id} info={camera} reachable={reachable} />
       ))}
     </div>
   );

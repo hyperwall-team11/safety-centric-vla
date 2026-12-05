@@ -11,7 +11,7 @@ ROS 2 제어 어댑터, 안전 경로(HOLD·E-Stop), MuJoCo 시뮬레이션 환�
 | 8 | ROS 2 브리지 (`/cmd_vel` → MuJoCo → `/odom`) | 완료 | `pixi run cctv-stream-bridge` | 카메라 토픽을 웹 콘솔용 MJPEG로 내보냄 (`http://127.0.0.1:8081/stream/cctv_1`). 지도용 시뮬레이션 장면도 `GET /scene`으로 제공(구역 표시·작업대·주변 설비 `prop_*`·CCTV 시야는 장면 XML, 로봇·작업자는 `/odom`·`/sim/worker_pose`·`/sim/worker_pose_<n>`, 정답값. 장면 파일은 `-p scene_xml:=...`, 기본 `scenario_scene.xml`). 브리지와 함께 실행. 처음 한 번은 `pixi run build` 후 브리지와 따로 띄운다(동시 빌드 충돌) |
 | `pixi run cmd-vel-demo` |
 | 9 | Mock 어댑터 (공통 Action, ACK·RESULT, E-Stop·HOLD) | 완료 | `pixi run roundtrip` |
-| CT-01 | 브리지 확장: `/joint_states`, 카메라 3대(Image + CameraInfo), TF, 주기 측정 | 완료 | `pixi run measure` |
+| CT-01 | 브리지 확장: `/joint_states`, 고정 CCTV 2대(Image + CameraInfo), TF, 주기 측정 | 완료 | `pixi run measure` |
 | CT-02 | 시나리오 장면: 금지구역, A·B 작업대와 상자, CCTV 2대 + 머리 카메라, 작업자 접근 동작 | 완료 | `pixi run snapshot` |
 | CT-03 | Backend 승인 명령·RESULT 연동, `proposal_id` 중복 실행 방지 | 완료 | `pixi run test` |
 | #54 | MuJoCo ② 디지털 트윈 재구성: 온톨로지 상태(Robot·Worker 스냅샷·Zone)로 장면 생성, 정답 대비 위치 오차 | 완료 | `pixi run test` |
@@ -51,14 +51,13 @@ TIAGo(PAL Robotics)는 차동 구동 바퀴 + 7축 팔 + 그리퍼 + 승강 몸�
 | B 작업대 | (1.2, -1.0), 윗면 높이 0.6 | 상자를 옮겨 놓을 곳 |
 | CCTV `cctv_1` | (1.2, -4.2, 3.2) | 작업 셀 중심을 바라봄 (`targetbody`) |
 | CCTV `cctv_2` | (4.6, 2.6, 3.0) | 다른 방향에서 작업 셀 중심을 바라봄 |
-| 로봇 카메라 `head_camera` | TIAGo 머리 (원본 모델의 카메라) | 머리 관절을 따라 움직임 |
 | 작업자 `worker` (mocap) | 경로 (3.4, 1.8) → (1.6, 0.15) 2초 정지 → (3.4, -1.8) → 반복 | 0.6 m/s, 한 주기 약 15초. 금지구역에 들어갔다 나옴 |
 
 작업자는 실사형 사람 모델입니다(MakeHuman CC0 에셋의 피부·옷·머리를 MuJoCo `<skin>`으로 변환, `mujoco/models/worker/`). 부위별 mocap 바디(`worker_pelvis` 등 14개)에 skin이 붙어 있고, `WorkerScript.apply`가 걷기 자세(`worker/walk.npy`)를 이동 거리에 맞춰 재생해 발이 미끄러지지 않습니다. 정지 구간에서는 선 자세로 0.3초 동안 바뀝니다. 모두 mocap이라 `qpos`·keyframe 길이는 바뀌지 않고, 충돌 계산에도 참여하지 않습니다. 기준점 `worker` 바디(발 아래)와 `/sim/worker_pose`는 이전과 같습니다. 스킨을 다시 만드는 방법은 `mujoco/models/worker/README.md`에 있습니다.
 
 작업자 동작은 `scenario.WorkerScript`가 시뮬 시각 기준으로 재생합니다. 경로점·속도는 코드에서 바꿀 수 있고, 브리지에서는 `-p worker_motion:=false`로 끕니다. 실제 위치는 `/sim/worker_pose`, 금지구역 안 여부는 `/sim/worker_in_keep_out`으로 나가므로 CV 탐지 결과와 비교할 수 있습니다.
 
-`pixi run snapshot`은 작업자가 금지구역 안에 있는 시점의 카메라 3대 이미지를 `outputs/snapshots/`에 저장합니다.
+`pixi run snapshot`은 작업자가 금지구역 안에 있는 시점의 고정 CCTV 2대 이미지를 `outputs/snapshots/`에 저장합니다.
 
 ## 환경
 
@@ -91,8 +90,8 @@ macOS에서는 같은 Mac 안의 노드끼리도 서로 못 찾는 문제가 있
 | `pixi run bridge` / `bridge-view` | MuJoCo 브리지 실행 (카메라 포함) / 뷰어와 함께 실행 (카메라 끔) |
 | `pixi run bridge-threejs` / `cctv-threejs` | CCTV를 Three.js로 렌더하는 브리지 / 렌더러 (#55) |
 | `pixi run cmd-vel-demo` | 브리지를 띄우고 `/cmd_vel`로 전진·회전·정지 후 `/odom` 출력 |
-| `pixi run measure` | 브리지(물리 + 카메라 3대)를 띄우고 토픽 주기 1분 측정. 인자: `-- 초 카메라Hz 가로 세로` |
-| `pixi run snapshot` | 카메라 3대 이미지를 `outputs/snapshots/`에 PNG로 저장 |
+| `pixi run measure` | 브리지(물리 + 고정 CCTV 2대)를 띄우고 토픽 주기 1분 측정. 인자: `-- 초 카메라Hz 가로 세로` |
+| `pixi run snapshot` | 고정 CCTV 2대 이미지를 `outputs/snapshots/`에 PNG로 저장 |
 | `pixi run mock-adapter` | Mock 어댑터만 실행 |
 | `pixi run tiago-adapter` | 공통 Action을 `/cmd_vel`·`/arm/command`로 바꾸는 TIAGo 어댑터 실행 |
 | `pixi run roundtrip` | Mock 어댑터 + 하네스 왕복·적합성 시험 (13개 항목) |
@@ -254,7 +253,6 @@ pixi run amr-cycle-demo         # 터미널 4: 순환 데모 (검증 서버 대�
 | `/odom` | 브리지 → 외부 | 기본, 50Hz | `nav_msgs/Odometry` (`odom` → `base_link`, TF 함께 발행) |
 | `/joint_states` | 브리지 → 외부 | 기본, 50Hz | `sensor_msgs/JointState`: 팔 7, 몸통, 머리 2, 그리퍼 2, 바퀴 2 (위치·속도·힘/토크. `effort`는 액추에이터가 관절에 가한 힘 또는 토크로, 직선 관절은 N, 회전 관절은 N·m이며 액추에이터가 없는 관절은 0) |
 | `/cctv_1/image_raw`, `/cctv_2/image_raw` | 브리지 → 외부 | sensor data, 15Hz | `sensor_msgs/Image` rgb8 640×480, frame_id `camera_cctv_1`·`camera_cctv_2`. `cctv_renderer:=threejs`이면 Three.js 렌더 영상, stamp는 시뮬레이션 시각 |
-| `/robot/head_camera/image_raw` | 브리지 → 외부 | sensor data, 15Hz | 로봇 머리 카메라, frame_id `camera_head_camera` |
 | `.../camera_info` | 브리지 → 외부 | sensor data, 15Hz | 각 카메라의 `CameraInfo` (fovy로 계산한 K·P, 왜곡 없음) |
 | `/sim/worker_pose` | 브리지 → 외부 | 기본, 50Hz | `geometry_msgs/PoseStamped` 작업자 실제 위치 (`world`) |
 | `/sim/worker_pose_<n>` | 브리지 → 외부 | `cctv_renderer:=threejs`, `camera_hz` | `geometry_msgs/PoseStamped` 추가 작업자(`worker_2`, `worker_3` mocap) 실제 위치 (`world`), n = 2, 3 |
@@ -270,7 +268,7 @@ pixi run amr-cycle-demo         # 터미널 4: 순환 데모 (검증 서버 대�
 ### TF
 
 ```text
-world ─┬─ odom ── base_link ── camera_head_camera   (동적, 머리 관절 반영)
+world ─┬─ odom ── base_link
        ├─ camera_cctv_1                             (고정)
        └─ camera_cctv_2                             (고정)
 ```
@@ -292,12 +290,11 @@ world ─┬─ odom ── base_link ── camera_head_camera   (동적, 머�
 |---|---:|---:|---:|---|
 | `/cctv_1/image_raw` | 14.95 | 14.59 | 125.4 | PASS |
 | `/cctv_2/image_raw` | 14.95 | 14.57 | 133.2 | PASS |
-| `/robot/head_camera/image_raw` | 14.95 | 14.56 | 127.0 | PASS |
 | `/joint_states` | 49.58 | 42.41 | 108.3 | - |
 | `/odom` | 49.58 | 42.44 | 108.0 | - |
 
 - 측정 중 시뮬 시각은 실제 시각과 같았습니다 (실시간 대비 1.00배).
-- `ros2 topic hz`로도 카메라 3개 15.0Hz, `/joint_states`·`/odom` 49.9Hz를 확인했습니다.
+- `ros2 topic hz`로도 고정 CCTV 2대 15.0Hz, `/joint_states`·`/odom` 49.9Hz를 확인했습니다.
 - p95(Hz)는 메시지 간격의 95번째 백분위를 주기로 바꾼 값입니다.
 - `camera_hz:=30`으로 올리면 카메라는 약 25Hz까지 나오지만 `/joint_states`가 33Hz로 떨어집니다. 기본값 15Hz를 권장합니다.
 - 주기가 부족한 환경(예: 저사양 PC, GPU 서버의 소프트웨어 렌더링)에서는 `image_width:=320 image_height:=240` 또는 `camera_hz:=10`으로 낮추고, CV 쪽에서 쓰지 않는 카메라는 줄입니다.

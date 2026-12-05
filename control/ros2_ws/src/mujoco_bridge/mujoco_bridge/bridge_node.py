@@ -198,7 +198,6 @@ class MujocoBridge(Node):
         cams = {m.camera(i).name for i in range(m.ncam)}
         self.sensors = [s for s, (cam, _, _) in self.scn.CAMERAS.items() if cam in cams] if use_cameras else []
         if warehouse_demo:
-            self.sensors = [s for s in self.sensors if s != "head_camera"]
             if cctv_renderer != "threejs":
                 raise ValueError("warehouse_demo requires cctv_renderer:=threejs")
         # Three.js 모드: 고정 CCTV는 Three.js가, 로봇 카메라는 그대로 MuJoCo가 렌더한다

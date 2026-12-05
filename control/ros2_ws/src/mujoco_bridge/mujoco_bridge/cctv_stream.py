@@ -31,7 +31,6 @@ DEFAULT_CAMERAS = {
     "cctv_4": "/cctv_4/image_raw",
     "cctv_5": "/cctv_5/image_raw",
     "amr_camera": "/amr_camera/image_raw",
-    "head_camera": "/robot/head_camera/image_raw",
 }
 BOUNDARY = "frame"
 # 웹 시청용. 15Hz 원본을 그대로 보내되, 클라이언트가 느리면 최신 프레임만 보낸다.
