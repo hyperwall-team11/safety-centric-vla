@@ -256,3 +256,11 @@ ROS_LOCALHOST_ONLY=1 ROS_DOMAIN_ID=73 OMP_NUM_THREADS=1 \
 ```
 
 대시보드의 **현장 CCTV → AMR 전방 작업자 감지**에서 처리된 영상과 작업자 박스를 봅니다. 이 미리보기는 2D 검출을 표시하며 거리 추정과 주행 판정에는 연결되지 않습니다.
+
+AMR 거리·고정 CCTV 융합 미리보기를 사용하려면 갱신된 브리지로 창고 시연을 실행합니다. 브리지는 렌더 프레임과 같은 ROS 시각으로 `/amr_camera/frame_poses`에 카메라·AMR 위치를 제공합니다. 카메라 투영에는 `/amr_camera/camera_info`를 사용하며 프레임 시각이 일치하는 자세가 있어야 거리를 표시합니다. 아래 옵션을 위 검출 명령에 추가합니다.
+
+```bash
+--topic /cctv_2/image_raw --camera-calib /path/to/warehouse-run/calibration.json --amr-fusion-preview
+```
+
+검출 프레임에 개별 작업자의 추정 거리와 최근 두 카메라 관측을 합친 최근접 거리가 표시됩니다. 가려진 발이나 유효하지 않은 바닥 교점에는 거리를 표시하지 않습니다. 안전 판정용 작업자 스냅샷을 보내는 기존 검출기는 별도로 실행합니다. 이 융합 미리보기는 로봇 제어에 연결되어 있지 않습니다.
