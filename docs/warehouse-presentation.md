@@ -43,7 +43,7 @@ Chromium을 자동으로 못 찾으면 `CHROMIUM_PATH`에 실행 파일의 절�
 PYTHONPATH="$PWD/outputs/warehouse-deps${PYTHONPATH:+:$PYTHONPATH}" pixi run warehouse-demo
 ```
 
-CPU 부하를 줄여 확인하려면 `WAREHOUSE_CAMERA_HZ=2.0`을 앞에 설정할 수 있습니다. 이 값은 카메라 프레임 발행률이며, 작업자 추론이 Backend의 최신성 제한을 충족하는지는 실행 화면의 준비 상태와 `backend.log`로 확인합니다.
+카메라당 기본 목표는 12 FPS이며, 실제 렌더링 속도는 `renderer.log`의 `프레임 … Hz`에서 확인합니다. CPU 부하를 줄여 확인하려면 `WAREHOUSE_CAMERA_HZ=2.0`을 앞에 설정할 수 있습니다. 이 값은 카메라 프레임 발행률이며, 작업자 추론이 Backend의 최신성 제한을 충족하는지는 실행 화면의 준비 상태와 `backend.log`로 확인합니다.
 
 Apple Silicon Mac에서 시연 영상을 찍을 때는 아래 명령으로 실행하면 CCTV 04 낙상자 점검에 MPS를 사용합니다.
 

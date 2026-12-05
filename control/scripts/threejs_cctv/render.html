@@ -403,6 +403,8 @@ window.rosStats = { frames: 0, images: 0, skipped: 0, errors: 0, lastError: '', 
 async function rosLoop() {
   const camNames = Object.keys(meta.cameras);
   maskRenderer.domElement.style.display = 'none';
+  // 카메라들은 같은 장면과 레이어를 보므로, 한 시뮬레이션 프레임의 그림자 맵을 공유한다.
+  renderer.shadowMap.autoUpdate = false;
   let lastSeq = -1, pending = Promise.resolve();
   for (;;) {
     try {
@@ -431,6 +433,7 @@ async function rosLoop() {
       lap('scene');
       // toBlob은 호출한 순간의 캔버스를 복사해 다른 스레드에서 인코딩하므로, 인코딩을 기다리지 않고 다음 카메라를 렌더한다
       const blobs = [];
+      renderer.shadowMap.needsUpdate = true;
       for (const c of camNames) {
         cctvPasses[c].uniforms.seed.value = (Number(simTime) * 70.1 + c.length) % 100;
         composers[c].render();
