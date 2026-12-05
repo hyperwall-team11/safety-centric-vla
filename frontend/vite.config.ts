@@ -8,6 +8,7 @@ const cctv = process.env.VITE_CCTV_URL ?? "http://127.0.0.1:8081";
 
 const plantCctv = process.env.VITE_PLANT_CCTV_URL ?? "http://127.0.0.1:8082";
 
+const amrPreview = process.env.VITE_AMR_PREVIEW_URL ?? "http://127.0.0.1:8083";
 const warehouseDemo = process.env.VITE_WAREHOUSE_DEMO_URL ?? "http://127.0.0.1:5181";
 
 export default defineConfig({
@@ -15,6 +16,7 @@ export default defineConfig({
   server: {
     port: 5173,
     proxy: {
+      "^/amr-detection[.]jpg": { target: amrPreview, changeOrigin: true, rewrite: () => "/preview.jpg" },
       "^/warehouse-fall-status$": { target: warehouseDemo, changeOrigin: true, rewrite: () => "/status" },
       "/api": { target: backend, changeOrigin: true, ws: true, rewrite: (path) => path.replace(/^\/api/, "") },
       "/plant-cctv": { target: plantCctv, changeOrigin: true, rewrite: (path) => path.replace(/^\/plant-cctv/, "") },
