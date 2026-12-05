@@ -1,35 +1,63 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
+import { useSearchParams } from "react-router-dom";
+import { CctvView } from "../components/CctvView";
 import { ApiError, api } from "../api/client";
 import { usePolling } from "../hooks/usePolling";
 import { Async, Panel, Status, Table, time } from "../components/ui";
 import type { HazardEvent } from "../api/types";
+
+function awaitingCv(hazard: HazardEvent) {
+  return hazard.severity === "CRITICAL" && hazard.hazard_type === "WORKER_INTRUSION" && hazard.status === "OPEN";
+}
 
 /** 흐름: CV가 등록한 위험 확인 → 현장 확인 → [운영자 해제]. CRITICAL은 운영자만 해제할 수 있다. */
 export function Hazards() {
   const hazards = usePolling(api.hazards);
   const auth = usePolling(api.authStatus, 5000, false);
   const [filter, setFilter] = useState<"OPEN" | "ALL">("OPEN");
+  const [search, setSearch] = useSearchParams();
+  const reviewId = search.get("review");
+  const selected = hazards.data?.find((hazard) => hazard.hazard_id === reviewId);
+  const dialog = useRef<HTMLDialogElement>(null);
+  const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string>();
-
-  const resolve = (h: HazardEvent) => {
-    if (!window.confirm(`${h.hazard_id}를 해제할까요? 현장을 확인한 뒤 해제하세요.`)) return;
-    setError(undefined);
-    api.resolveHazard(h.hazard_id)
-      .catch((e) => setError(e instanceof ApiError ? JSON.stringify(e.detail) : String(e)))
-      .finally(hazards.refresh);
-  };
   const operator = auth.data?.enabled === false || ["OPERATOR", "ADMIN"].includes(auth.data?.role ?? "");
+  const canResolve = operator && selected && selected.status !== "RESOLVED" && !awaitingCv(selected) && !hazards.error;
+
+  useEffect(() => {
+    const element = dialog.current;
+    if (reviewId && element && !element.open) element.showModal();
+    if (!reviewId && element?.open) element.close();
+  }, [reviewId]);
+
+  const startReview = (id: string) => {
+    setError(undefined);
+    setSearch({ review: id }, { replace: true });
+  };
+  const closeReview = () => {
+    setError(undefined);
+    setSearch({}, { replace: true });
+  };
+  const resolve = async () => {
+    if (!selected || !canResolve || busy) return;
+    setBusy(true);
+    setError(undefined);
+    try {
+      await api.resolveHazard(selected.hazard_id);
+      closeReview();
+    } catch (e) {
+      setError(e instanceof ApiError ? JSON.stringify(e.detail) : String(e));
+    } finally {
+      setBusy(false);
+      hazards.refresh();
+    }
+  };
 
   const action = (hazard: HazardEvent) => {
     if (hazard.status === "RESOLVED") return null;
-    const cvPending = hazard.severity === "CRITICAL"
-      && hazard.hazard_type === "WORKER_INTRUSION"
-      && hazard.status === "OPEN";
-    if (cvPending) return <button className="compact-button" disabled>CV 안전 확인 대기</button>;
     return (
-      <button className="compact-button" disabled={!operator} onClick={() => resolve(hazard)}
-              title={operator ? "현장 확인 후 위험을 해제합니다" : "OPERATOR 또는 ADMIN 권한이 필요합니다"}>
-        관리자 해제
+      <button className="compact-button" onClick={() => startReview(hazard.hazard_id)}>
+        {awaitingCv(hazard) || !operator ? "CCTV 확인" : "CCTV 확인 후 해제"}
       </button>
     );
   };
@@ -43,7 +71,42 @@ export function Hazards() {
           <option value="ALL">전체</option>
         </select>
       </div>
-      {error && <p className="error">{error}</p>}
+      <dialog ref={dialog} className="hazard-review" aria-labelledby="hazard-review-title" onCancel={(event) => {
+        event.preventDefault();
+        if (!busy) closeReview();
+      }}>
+        {reviewId && (
+          <>
+            <header className="hazard-review-head">
+              <h2 id="hazard-review-title">위험 해제 전 현장 확인</h2>
+              <button type="button" className="compact-button" disabled={busy} onClick={closeReview} autoFocus>닫기</button>
+            </header>
+            {selected ? (
+              <>
+                <div className="hazard-review-summary">
+                  <Status value={selected.severity} />
+                  <strong>{selected.zone_id}</strong>
+                  <span>{selected.hazard_type}</span>
+                  <span>관련 로봇 {selected.related_robot_ids.join(", ") || "없음"}</span>
+                </div>
+                <h3>창고 CCTV · 현재 영상</h3>
+                <CctvView />
+                <footer className="hazard-review-footer">
+                  <span role="status">{selected.status === "RESOLVED" ? "이미 해제된 위험입니다."
+                    : awaitingCv(selected) ? "CV 안전 확인 대기"
+                    : !operator ? "OPERATOR 또는 ADMIN 권한이 필요합니다."
+                    : hazards.error ? "최신 위험 상태를 확인할 수 없습니다."
+                    : "현장을 확인한 뒤 해제하세요."}</span>
+                  <button type="button" className="primary" disabled={!canResolve || busy} onClick={resolve}>
+                    {busy ? "해제 중…" : "확인 후 관리자 해제"}
+                  </button>
+                </footer>
+              </>
+            ) : <p>{hazards.loading ? "위험 정보를 불러오는 중…" : "위험 정보를 확인할 수 없습니다."}</p>}
+            {error && <p className="error" role="alert">{error}</p>}
+          </>
+        )}
+      </dialog>
       {(["CRITICAL", "WARNING"] as const).map((severity) => (
         <Panel key={severity} className={`hazard-panel ${severity.toLowerCase()}`} title={`${severity} 위험`}>
           <Async state={hazards}>
