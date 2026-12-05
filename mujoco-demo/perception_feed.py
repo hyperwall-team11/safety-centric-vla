@@ -119,7 +119,7 @@ class WorkerFusion:
         inside = [zone_id for zone_id, ring in self.rings if point_in_ring(x, y, ring)]
         return next((zone_id for zone_id in inside if zone_id in self.keep_out_ids), inside[0] if inside else "")
 
-    def snapshot(self, now):
+    def snapshot(self, now, *, only_new=True):
         """``PUT /workers/snapshot`` body from fresh cameras, or None if nothing newer than the last one."""
         with self.lock:
             fresh = {sensor_id: entry for sensor_id, entry in self.latest.items()
@@ -128,7 +128,7 @@ class WorkerFusion:
                 return None
             # 가장 오래된 카메라 프레임 시각을 관측 시각으로 써서 최신성을 부풀리지 않는다.
             observed_at = min(frame_at for frame_at, _ in fresh.values())
-            if self.sent_at is not None and observed_at <= self.sent_at:
+            if only_new and self.sent_at is not None and observed_at <= self.sent_at:
                 return None
             groups = []
             for sensor_id, (frame_at, positions) in sorted(fresh.items()):
@@ -159,7 +159,8 @@ class WorkerFusion:
                     "confidence": round(group["confidence"], 3),
                     "source_sensor_ids": group["sensors"],
                 })
-            self.sent_at = observed_at
+            if only_new:
+                self.sent_at = observed_at
             return {"observed_at": observed_at.isoformat(), "workers": workers}
 
 

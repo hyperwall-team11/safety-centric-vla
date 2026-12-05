@@ -12,6 +12,7 @@ cameras in one model call with ``--batch-cameras``.
 """
 
 import argparse
+from collections import OrderedDict
 import json
 import math
 import os
@@ -27,7 +28,10 @@ from rclpy.callback_groups import MutuallyExclusiveCallbackGroup
 from rclpy.executors import ExternalShutdownException, MultiThreadedExecutor
 from rclpy.node import Node
 from rclpy.qos import DurabilityPolicy, QoSProfile, ReliabilityPolicy
-from sensor_msgs.msg import Image as RosImage
+from geometry_msgs.msg import PoseArray
+from sensor_msgs.msg import CameraInfo, Image as RosImage
+
+from amr_ground_view import ground_observations
 
 from camera_frames import (LatestFrameBuffer, frame_file_name, person_detections, rgb_image,
                            take_round_robin)
@@ -103,6 +107,12 @@ def write_detection_preview(path, image, record):
     stamp = record["stamp"]
     sim_time = stamp["sec"] + stamp["nanosec"] / 1e9
     camera_label = record["sensor_id"].upper().replace("_", " ")
+    fused = record.get("preview_fusion")
+    if fused is not None:
+        nearest = fused["nearest_m"]
+        detail = f"{fused['count']} tracked | nearest ~{nearest:.2f} m" if nearest is not None else "No ranged observation"
+        draw.rectangle((8, 32, 266, 52), fill="#10252c")
+        draw.text((14, 36), detail, fill="white")
     draw.rectangle((8, 8, 184, 29), fill="#10252c")
     draw.text((14, 12), f"{camera_label}  T+{sim_time:07.2f}s", fill="white")
     danger = (record.get("hazard") or {}).get("in_keep_out", False)
@@ -112,7 +122,9 @@ def write_detection_preview(path, image, record):
         draw.rectangle(person["bbox_xyxy"], outline=color, width=3)
         confidence = person["confidence"]
         label = "WORKER" if confidence is None else f"WORKER {confidence:.0%}"
-        draw.text((x + 3, max(31, y - 15)), label, fill=color, stroke_width=2, stroke_fill="#10252c")
+        if (distance := person.get("estimated_distance_m")) is not None:
+            label += f" ~{distance:.2f} m"
+        draw.text((x + 3, max(54 if fused is not None else 31, y - 15)), label, fill=color, stroke_width=2, stroke_fill="#10252c")
     temp = path.with_suffix(".tmp")
     preview.save(temp, format="JPEG", quality=85)
     temp.replace(path)
@@ -176,6 +188,14 @@ class CameraDetector(Node):
         self.receive_group = MutuallyExclusiveCallbackGroup()
         for stats in self.topics:
             self.create_subscription(RosImage, stats.topic, stats.frames.put, qos,
+                                     callback_group=self.receive_group)
+        self.preview_fusion = WorkerFusion([]) if getattr(args, "amr_fusion_preview", False) else None
+        self.frame_poses = OrderedDict()
+        self.amr_intrinsics = None
+        if self.preview_fusion is not None:
+            self.create_subscription(PoseArray, "/amr_camera/frame_poses", self._receive_amr_pose, qos,
+                                     callback_group=self.receive_group)
+            self.create_subscription(CameraInfo, "/amr_camera/camera_info", self._receive_amr_info, qos,
                                      callback_group=self.receive_group)
         self.create_timer(0.01, self._process_latest)
         if self.backend is not None:
@@ -290,6 +310,47 @@ class CameraDetector(Node):
             f"CRITICAL WORKER_INTRUSION {created['hazard_id']} in {self.hazard['zone_id']} by {sensor_id}")
         return result
 
+    def _receive_amr_info(self, info):
+        if info.header.frame_id == "camera_amr_camera" and all(v == 0 for v in info.d):
+            self.amr_intrinsics = (info.width, info.height,
+                                   dict(zip(("fx", "fy", "cx", "cy"), (info.k[0], info.k[4], info.k[2], info.k[5]))))
+
+    def _receive_amr_pose(self, message):
+        if message.header.frame_id != "world" or len(message.poses) != 2:
+            return
+        stamp = message.header.stamp
+        self.frame_poses[(stamp.sec, stamp.nanosec)] = message.poses
+        if len(self.frame_poses) > 120:
+            self.frame_poses.popitem(last=False)
+
+    def _preview_observations(self, stats, frame, people):
+        msg = frame.message
+        frame_at = parse_utc(frame.received_at_utc)
+        now = utc_now()
+        if not 0 <= (now - frame_at).total_seconds() < self.preview_fusion.max_age:
+            return None
+        if stats.topic != "/amr_camera/image_raw":
+            camera = self.args.preview_cameras[stats.topic]
+            if frame_matches(camera, msg.width, msg.height):
+                points, _ = workers_in_zone(people, msg.width, msg.height, camera, None)
+                self.preview_fusion.update(stats.topic.split("/")[1], frame_at, points)
+            return None
+
+        stamp = msg.header.stamp
+        poses = self.frame_poses.get((stamp.sec, stamp.nanosec))
+        intrinsics = self.amr_intrinsics
+        if msg.header.frame_id != "camera_amr_camera" or not poses or not intrinsics or intrinsics[:2] != (msg.width, msg.height):
+            return None
+        camera, base = poses
+        p, q, b = camera.position, camera.orientation, base.position
+        points = ground_observations(people, msg.width, msg.height, intrinsics[2],
+                                     (p.x, p.y, p.z), (q.x, q.y, q.z, q.w), (b.x, b.y, b.z))
+        self.preview_fusion.update("amr_camera", frame_at, points)
+        workers = (self.preview_fusion.snapshot(now, only_new=False) or {}).get("workers", [])
+        distances = [math.hypot(w["pose"]["position"]["x"] - b.x, w["pose"]["position"]["y"] - b.y)
+                     for w in workers]
+        return {"count": len(workers), "nearest_m": min(distances, default=None), "workers": workers}
+
     def _take_frames(self):
         """One frame in turn, or with ``--batch-cameras`` the latest frame of every camera that has one."""
         buffers = [stats.frames for stats in self.topics]
@@ -386,7 +447,9 @@ class CameraDetector(Node):
                 # the periodic heartbeat tick, which can make an otherwise fresh frame
                 # stale before its Worker snapshot leaves the process.
                 self._publish_worker_snapshot()
-            if self.args.preview_jpeg is not None:
+            if self.preview_fusion is not None:
+                record["preview_fusion"] = self._preview_observations(stats, frame, people)
+            if self.args.preview_jpeg is not None and (self.preview_fusion is None or sensor_id == "amr_camera"):
                 write_detection_preview(self.args.preview_jpeg, image, record)
             self.file.write(json.dumps(record, ensure_ascii=False) + "\n")
             for target in (stats, self):
@@ -455,6 +518,8 @@ def main():
     parser.add_argument("--detector", choices=sorted(DETECTORS), default="florence2")
     parser.add_argument("--device", choices=("cpu", "cuda", "mps"), default="cuda")
     parser.add_argument("--preview-jpeg", type=Path, help="atomically replace a preview of the processed frame")
+    parser.add_argument("--amr-fusion-preview", action="store_true",
+                        help="merge fixed CCTV and frame-aligned AMR observations for diagnostics only")
     parser.add_argument("--preview-port", type=int, help="serve the recent preview over local HTTP")
     parser.add_argument("--model", help="model id or local path (default depends on --detector)")
     parser.add_argument("--output", type=Path, default=Path("vlm_results/ros_camera.jsonl"))
@@ -519,7 +584,12 @@ def main():
                        "ring": keep_out_ring(client.zone(args.hazard_zone_id))}
     if args.preview_port is not None and (args.preview_jpeg is None or not 1 <= args.preview_port <= 65535):
         parser.error("--preview-port requires --preview-jpeg and a valid TCP port")
-    if args.preview_jpeg is not None and len(args.topic) != 1:
+    if args.amr_fusion_preview:
+        fixed_topics = [topic for topic in args.topic if topic != "/amr_camera/image_raw"]
+        if args.backend_url or not fixed_topics or "/amr_camera/image_raw" not in args.topic or not args.camera_calib:
+            parser.error("--amr-fusion-preview requires AMR + fixed CCTV topics and --camera-calib, without --backend-url")
+        args.preview_cameras = fixed_cameras(fixed_topics, args.camera_calib)
+    if args.preview_jpeg is not None and len(args.topic) != 1 and not args.amr_fusion_preview:
         parser.error("--preview-jpeg requires one camera topic")
     if args.device == "cpu" and args.detector != "rtdetr":
         parser.error("CPU mode is supported by RT-DETR")

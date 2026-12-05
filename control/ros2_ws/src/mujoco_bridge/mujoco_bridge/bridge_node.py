@@ -42,7 +42,7 @@ import sys
 import time
 
 import rclpy
-from geometry_msgs.msg import PoseStamped, TransformStamped, Twist
+from geometry_msgs.msg import Pose, PoseArray, PoseStamped, TransformStamped, Twist
 from nav_msgs.msg import Odometry
 from rclpy.executors import ExternalShutdownException
 from rcl_interfaces.msg import ParameterDescriptor
@@ -204,6 +204,10 @@ class MujocoBridge(Node):
         self.threejs_sensors = ([s for s in self.sensors if self.scn.CAMERAS[s][2] == "world" or s == "amr_camera"]
                                 if cctv_renderer == "threejs" else [])
         self.rig_sensors = [s for s in self.sensors if s not in self.threejs_sensors]
+        self.amr_frame_pose_pub = (
+            self.create_publisher(PoseArray, "/amr_camera/frame_poses", qos_profile_sensor_data)
+            if "amr_camera" in self.threejs_sensors else None
+        )
         self.rig = None
         self.live = self.live_server = None
         self.image_pubs, self.info_msgs, self.render_counts = {}, {}, {}
@@ -655,6 +659,22 @@ class MujocoBridge(Node):
 
     def _pack_threejs_frame(self):
         frame, states = self.packer.pack(self.sim.model, self.sim.data, self.sim.time)
+        if self.amr_frame_pose_pub is not None:
+            from mujoco_bridge.threejs_live import stamp_parts
+
+            message = PoseArray()
+            message.header.stamp.sec, message.header.stamp.nanosec = stamp_parts(self.sim.time)
+            message.header.frame_id = self.world_frame
+            position, rotation = self.scn.camera_pose_world(self.sim.data, self.sim.model, "amr_camera")
+            camera = Pose()
+            camera.position.x, camera.position.y, camera.position.z = map(float, position)
+            camera.orientation.x, camera.orientation.y, camera.orientation.z, camera.orientation.w = self.scn.rot_to_quat(rotation)
+            base = Pose()
+            base.position.x, base.position.y, base.position.z = map(
+                float, self.sim.data.body("amr:amr-01").xpos)
+            base.orientation.w = 1.0
+            message.poses = [camera, base]
+            self.amr_frame_pose_pub.publish(message)
         self.live.set_frame(frame, self.sim.time)
         # 추가 작업자(worker_2 이후 mocap) 실제 위치. 작업자 1의 /sim/worker_pose와 같은 형식
         if not hasattr(self, "extra_worker_pubs"):
