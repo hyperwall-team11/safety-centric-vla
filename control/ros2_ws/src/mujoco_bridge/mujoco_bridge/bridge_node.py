@@ -266,6 +266,15 @@ class MujocoBridge(Node):
 
         if warehouse_demo:
             self._connect_warehouse_vehicles()
+            if "amr_camera" in self.threejs_sensors:
+                from amr_front_proximity import FrontProximity
+                from safety_control.interfaces import ESTOP_QOS, ESTOP_TOPIC
+
+                self.front_proximity = FrontProximity(
+                    self.sim.model, "amr_camera", aspect=self.image_width / self.image_height)
+                self.front_estop_pub = self.create_publisher(String, ESTOP_TOPIC, ESTOP_QOS)
+                self.front_obstacle_present = False
+                self.create_timer(0.1, self._check_front_proximity)
         else:
             self.create_subscription(Twist, "/cmd_vel", self._on_cmd_vel, 10)
             self.odom_pub = self.create_publisher(Odometry, "/odom", 10)
@@ -656,6 +665,30 @@ class MujocoBridge(Node):
         self.live_server = start_server(self.live, port=port)
         self.create_timer(1.0 / self.camera_hz, self._pack_threejs_frame)
         self.get_logger().info(f"Three.js CCTV {self.threejs_sensors}: 장면 {data_dir}, 프레임 http://127.0.0.1:{port}/frame")
+
+    def _check_front_proximity(self):
+        from amr import CHASSIS_HALF, PALLET_HALF
+        from safety_control.gate import utc_iso
+
+        _, _, _, forward_speed, _ = self.plant_amrs.odom(self.crossing_amr_id)
+        if forward_speed <= 0:
+            self.front_obstacle_present = False
+            return
+        half_width = CHASSIS_HALF[1]
+        if self.crossing_amr_id in self.plant_amrs.held:
+            half_width = max(half_width, PALLET_HALF[1])
+        distance = self.front_proximity.nearest(self.sim.model, self.sim.data, half_width=half_width)
+        if distance is None:
+            self.front_obstacle_present = False
+            return
+        if not self.front_obstacle_present:
+            self.get_logger().warning(f"AMR 전방 카메라 근접 물체 {distance:.2f}m: E-Stop 발행")
+        self.front_obstacle_present = True
+        message = String(data=json.dumps({
+            "active": True, "triggered_by": "RULE_ENGINE", "issued_at": utc_iso(time.time()),
+        }))
+        # 정지 명령이 적용될 때까지 전진 중에는 정지 신호를 다시 보낸다.
+        self.front_estop_pub.publish(message)
 
     def _pack_threejs_frame(self):
         frame, states = self.packer.pack(self.sim.model, self.sim.data, self.sim.time)

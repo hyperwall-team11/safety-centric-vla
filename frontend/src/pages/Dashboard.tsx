@@ -6,7 +6,6 @@ import { usePolling } from "../hooks/usePolling";
 import { Async, Panel, Stat, Status, Table, countBy, summary, time } from "../components/ui";
 import { FallWarning, latestFallInspection } from "../components/FallWarning";
 import { RobotReport } from "../components/RobotReport";
-import { AmrCameraDetection } from "../components/AmrCameraDetection";
 import { CctvView } from "../components/CctvView";
 import { SiteMap } from "./SiteMap";
 
@@ -90,7 +89,6 @@ export function Dashboard() {
   const proposals = usePolling(activeProposals, 2000);
   const logs = usePolling(api.executionLogs, 3000);
   const fall = usePolling(latestFallInspection, 3000, false);
-  const [showAmrDetection, setShowAmrDetection] = useState(false);
   const [mapMode, setMapMode] = useState<"3d" | "2d">("3d");
   const [focus, setFocus] = useState<Focus>({});
   const [busy, setBusy] = useState(false);
@@ -198,9 +196,6 @@ export function Dashboard() {
         </Panel>
         <Panel title="현장 CCTV" className="dashboard-cameras" action={<Link to="/site">영상 크게 보기</Link>}>
           <CctvView />
-          <button type="button" className="compact-button" aria-expanded={showAmrDetection}
-                  onClick={() => setShowAmrDetection((shown) => !shown)}>AMR 전방 작업자 감지</button>
-          {showAmrDetection && <AmrCameraDetection />}
         </Panel>
       </div>
 
