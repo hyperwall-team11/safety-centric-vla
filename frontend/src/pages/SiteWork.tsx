@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Link, useLocation } from "react-router-dom";
 import { ApiError, NetworkError, api } from "../api/client";
 import { explainTaskError, type TaskErrorView } from "../api/taskError";
@@ -20,32 +20,66 @@ const compose = (robotId?: string, zoneId?: string) =>
 
 const noop = () => Promise.resolve(undefined);
 
+async function waitForWarehouseObservation() {
+  const deadline = performance.now() + 12000;
+  while (performance.now() < deadline) {
+    const { observed_at } = await api.workers();
+    const age = Date.now() - Date.parse(observed_at);
+    // Leave time for the request to reach the backend before its two-second cutoff.
+    if (age >= 0 && age < 1850) return;
+    await new Promise((resolve) => window.setTimeout(resolve, 100));
+  }
+  throw new ApiError(503, "최신 CCTV 작업자 관측을 받지 못했습니다. 잠시 뒤 다시 시도하세요.");
+}
+
 /**
  * 현장 화면: 지도·CCTV 아래에서 바로 작업을 요청한다.
  * 흐름: (현장 지도에서 로봇·구역 선택 또는) 자연어 입력 → 해석 미리보기 → 작업 생성 + 행동 제안
  * → 같은 화면에서 안전 검증(위반 위치를 지도에 표시) → 승인 시 실행.
  */
-export function SiteWork() {
+type MapDraft = { mapInstruction?: unknown; mapFrame?: unknown; mapRoute?: { x: number; y: number }[] };
+type MovePlan = { frame: string; speed: number; route: { x: number; y: number }[] };
+
+export function SiteWork({ embedded = false, prefill, planMove }: {
+  embedded?: boolean;
+  prefill?: MapDraft;
+  planMove?: (preview: TaskOrderPreview) => MovePlan;
+} = {}) {
   const location = useLocation();
-  const mapDraft = location.state as { mapInstruction?: unknown; mapFrame?: unknown } | null;
+  const mapDraft = embedded ? prefill : location.state as MapDraft | null;
+  const requestId = embedded ? "warehouse-map-request" : "request";
   const mapInstruction = mapDraft?.mapInstruction;
   const [draftFrame, setDraftFrame] = useState(typeof mapDraft?.mapFrame === "string" ? mapDraft.mapFrame : undefined);
   const [instruction, setInstruction] = useState(typeof mapInstruction === "string" ? mapInstruction : "");
   useEffect(() => {
-    if (typeof mapInstruction === "string") document.getElementById("request")?.scrollIntoView({ block: "start" });
-  }, [mapInstruction]);
+    if (typeof mapInstruction === "string") {
+      document.getElementById(requestId)?.scrollIntoView({ block: "nearest" });
+    }
+  }, [mapInstruction, requestId]);
   const [preview, setPreview] = useState<TaskOrderPreview>();
   const [error, setError] = useState<TaskErrorView>();
   const [busy, setBusy] = useState(false);
   const [pickedRobot, setPickedRobot] = useState<string>();
   const [pickedZone, setPickedZone] = useState<string>();
   const [taskId, setTaskId] = useState<string>();
+  const lastPrefill = useRef<MapDraft>();
+  useEffect(() => {
+    if (!embedded || !prefill || lastPrefill.current === prefill) return;
+    lastPrefill.current = prefill;
+    if (taskId || busy) return;
+    setInstruction(typeof prefill.mapInstruction === "string" ? prefill.mapInstruction : "");
+    setDraftFrame(typeof prefill.mapFrame === "string" ? prefill.mapFrame : undefined);
+    setPreview(undefined);
+    setError(undefined);
+    document.querySelector<HTMLInputElement>("#warehouse-map-request input")?.focus({ preventScroll: true });
+  }, [embedded, prefill, taskId, busy]);
 
   const task = usePolling(() => (taskId ? api.task(taskId) : noop()), 2000);
   const proposals = usePolling(() => (taskId ? api.taskProposals(taskId) : noop()), 2000);
   const logs = usePolling(() => (taskId ? api.executionLogs() : noop()), 2000);
   const robots = usePolling(api.robots, 5000);
   const zones = usePolling(api.zones, 5000);
+  const warehouse = zones.data?.some((zone) => zone.zone_id === "횡단진입구역");
   // 실시간 모드에서는 상태 변경 때만 다시 조회하므로, 작업이 바뀌면 직접 한 번 조회한다
   // (작업 생성 직후의 변경 알림이 taskId 반영보다 먼저 올 수 있다).
   const { refresh: refreshTask } = task;
@@ -128,7 +162,7 @@ export function SiteWork() {
 
   return (
     <>
-      <div className="page-head"><div className="page-head-copy"><span className="eyebrow">현장 · 작업 요청</span><h1>현장을 보며 작업을 요청합니다.</h1><p>지도에서 로봇과 구역을 고르거나 지시를 입력하면, 안전 규칙으로 검증한 뒤 실행합니다.</p></div></div>
+      {!embedded && <><div className="page-head"><div className="page-head-copy"><span className="eyebrow">현장 · 작업 요청</span><h1>현장을 보며 작업을 요청합니다.</h1><p>지도에서 로봇과 구역을 고르거나 지시를 입력하면, 안전 규칙으로 검증한 뒤 실행합니다.</p></div></div>
       <div className="columns site-top">
         <Panel title="현장 지도" className="map-panel">
           <SiteMap
@@ -145,26 +179,26 @@ export function SiteWork() {
         <Panel title="CCTV" className="camera-panel">
           <CctvView />
         </Panel>
-      </div>
+      </div></>}
 
-      <section id="request" className="request-card" aria-label="작업 요청">
-        <header className="request-card-head">
+      <section id={requestId} className={embedded ? "request-card request-card-compact" : "request-card"} aria-label={embedded ? "자연어 명령" : "작업 요청"}>
+        {!embedded && <header className="request-card-head">
           <h2>작업 요청</h2>
           <ol className="request-steps" aria-label="진행 단계">
             <li className={step === 1 ? "current" : "done"}>명령</li>
             <li className={step === 2 ? "current" : step > 2 ? "done" : ""}>해석 확인</li>
             <li className={step === 3 ? "current" : ""}>안전 검증·실행</li>
           </ol>
-        </header>
+        </header>}
 
         <form className="command-bar" onSubmit={(e) => { e.preventDefault(); if (instruction.trim()) run(async () => setPreview(await api.previewTask(instruction, draftFrame)), true); }}>
-          <input value={instruction} disabled={Boolean(taskId)} onChange={(e) => { setInstruction(e.target.value); setPreview(undefined); }}
-                 placeholder="지도에서 로봇과 구역을 누르거나, 예: robot-01 로봇을 A구역으로 이동해" aria-label="자연어 명령" />
+          <input value={instruction} disabled={Boolean(taskId)} onChange={(e) => { setInstruction(e.target.value); setDraftFrame(undefined); setPreview(undefined); }}
+                 placeholder={embedded ? '예: amr-01 로봇을 "서쪽통로-정차지"로 이동해' : "지도에서 로봇과 구역을 누르거나, 예: robot-01 로봇을 A구역으로 이동해"} aria-label="자연어 명령" />
           {taskId
             ? <button type="button" onClick={reset}>새 요청</button>
-            : <button className="primary" disabled={busy || !instruction.trim()}>명령 해석</button>}
+            : <button className="primary" disabled={busy || !instruction.trim()}>{embedded ? "해석" : "명령 해석"}</button>}
         </form>
-        {!taskId && (
+        {!embedded && !taskId && (
           <div className="command-presets" aria-label="명령 예시">
             <span>예시 명령</span>
             {commandPresets.length === 0 && <small>등록된 로봇과 이동 가능 구역을 불러오면 예시가 표시됩니다.</small>}
@@ -196,8 +230,17 @@ export function SiteWork() {
             </dl>
             {!taskId && (
               <button className="primary" disabled={busy} onClick={() => run(async () => {
-                const created = await api.createTask(instruction, draftFrame);
-                await api.createProposal(created.task_id);
+                const plan = preview.action_type === "MOVE_TO" ? planMove?.(preview) : undefined;
+                const created = await api.createTask(instruction, plan?.frame ?? draftFrame);
+                const mapRobot = robots.data?.find((robot) => robot.robot_id === created.target_robot_id);
+                if (plan) {
+                  await api.createMapMoveProposal(created, plan.frame, plan.speed, plan.route);
+                } else if (draftFrame && instruction === mapInstruction && mapDraft?.mapRoute) {
+                  if (!mapRobot) throw new ApiError(409, "AMR 상태를 불러온 뒤 다시 시도하세요.");
+                  await api.createMapMoveProposal(created, draftFrame, mapRobot.motion_limits.max_speed, mapDraft.mapRoute);
+                } else {
+                  await api.createProposal(created.task_id);
+                }
                 setTaskId(created.task_id);
               })}>이대로 작업 만들고 안전 검증 받기</button>
             )}
@@ -208,7 +251,8 @@ export function SiteWork() {
           <div className="request-block">
             <h3>안전 검증·실행 <Link to={`/proposals/${taskId}`}>제안 이력</Link></h3>
             {proposal
-              ? <ProposalReview proposal={proposal} log={log} busy={busy} act={run} />
+              ? <ProposalReview proposal={proposal} log={log} busy={busy} act={run}
+                  waitForObservation={warehouse && proposal.action_type === "MOVE_TO" ? waitForWarehouseObservation : undefined} />
               : <p className="empty-state loading-state">행동 제안을 불러오는 중…</p>}
           </div>
         )}

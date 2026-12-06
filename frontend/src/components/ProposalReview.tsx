@@ -27,12 +27,17 @@ export function planOverlay(task: TaskOrder | undefined, proposal: ActionProposa
 }
 
 /** 규칙별 결과와 위반 시 해결 방법, 검증·실행 버튼. */
-export function ProposalReview({ proposal, log, busy, act }: {
+export function ProposalReview({ proposal, log, busy, act, waitForObservation }: {
   proposal: ActionProposal;
   log: ExecutionLog | undefined;
   busy: boolean;
   act: (fn: () => Promise<unknown>) => void;
+  waitForObservation?: () => Promise<void>;
 }) {
+  const withObservation = (request: () => Promise<unknown>) => act(async () => {
+    await waitForObservation?.();
+    await request();
+  });
   const rules = log?.rule_results ?? [];
   const failed = rules.filter((r) => !r.passed);
   // 위반을 먼저 보여 준다.
@@ -84,10 +89,10 @@ export function ProposalReview({ proposal, log, busy, act }: {
 
       <div className="row">
         {proposal.status === "PROPOSED" && (
-          <button className="primary" disabled={busy} onClick={() => act(() => api.evaluate(proposal.proposal_id))}>안전 규칙 검증</button>
+          <button className="primary" disabled={busy} onClick={() => withObservation(() => api.evaluate(proposal.proposal_id))}>안전 규칙 검증</button>
         )}
         {proposal.status === "APPROVED" && (
-          <button className="primary" disabled={busy} onClick={() => act(() => api.execute(proposal.proposal_id))}>승인된 행동 실행</button>
+          <button className="primary" disabled={busy} onClick={() => withObservation(() => api.execute(proposal.proposal_id))}>승인된 행동 실행</button>
         )}
         {proposal.status === "REJECTED" && (
           <button disabled={busy} onClick={() => act(() => api.createProposal(proposal.task_id))}>새 행동 제안</button>
