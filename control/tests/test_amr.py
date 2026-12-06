@@ -136,7 +136,9 @@ def test_twin_move_to_counts_loaded_pallet():
     empty = ts.simulate(move_req(False, y))
     loaded = ts.simulate(move_req(True, y))
     assert empty["result"] == "UNSAFE_DISTANCE", empty
-    assert loaded["result"] == "COLLISION", loaded
+    assert loaded["result"] == "UNSAFE_DISTANCE", loaded
+    assert empty["min_worker_distance_m"] - loaded["min_worker_distance_m"] == pytest.approx(
+        amr.footprint_radius(True) - amr.footprint_radius(False), abs=0.005)
     assert loaded["min_worker_distance_m"] < empty["min_worker_distance_m"]
 
 
