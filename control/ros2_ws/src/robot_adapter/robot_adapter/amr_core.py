@@ -1,7 +1,7 @@
 """이동형 운반 로봇(AMR) 어댑터 상태 로직. rclpy 없이 단위 테스트할 수 있도록 노드와 분리한다.
 
 TIAGo 어댑터(diff_drive_core.DiffDriveCore)와 같은 규약·MOVE_TO 제어기를 그대로 쓴다.
-- MOVE_TO: /odom 위치로 제자리 회전 → 직진 (DiffDriveCore와 같음)
+- MOVE_TO: /odom 위치를 기준으로 회전·직진해 승인된 경유점과 최종 목표에 순서대로 도달한다.
 - MANIPULATE PICK: 차체 앞 거치대의 팔레트를 싣는다. PLACE: 실린 팔레트를 차체 앞 거치대(target_pose)에 내린다.
   싣기·내리기는 브리지가 운동학적으로 처리하고(``load_outbox`` → /<seg>/amr/load_command), 결과를 받아 RESULT로 보고한다.
 - 실린 팔레트(``holding``)는 상태에 ``holding_object_id``로 싣는다. 사전 시뮬레이션은 이 값으로 차체 크기를 키운다.
@@ -17,6 +17,7 @@ DEFAULT_MAX_SPEED = 0.4  # SR-01 기본값 (m/s). 팔레트를 실어도 같은 
 
 class AmrCore(DiffDriveCore):
     adapter_name = "mujoco_amr"
+    follow_trajectory = True
 
     def __init__(self, robot_id, frame_id="world", max_speed=DEFAULT_MAX_SPEED, max_angular=0.8,
                  robot_model=ROBOT_MODEL):

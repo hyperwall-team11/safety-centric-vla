@@ -8,13 +8,14 @@ MOVE_TO 제어기 (CT-07 경로 추종의 첫 단계):
 - 그 안이면 목표를 향해 전진하면서 방향 오차에 비례해 회전. 먼저 방향을 맞추므로 실제 궤적은
   현재 위치 → 목표 직선에서 ARRIVAL_TOLERANCE(0.05 m) 안에 머문다 (Backend 경로 검사·사전 시뮬레이션과 같은 경로)
 - 목표 0.05 m 안에 들어오면 정지하고 성공 보고
-- 직선 경로만 따라가므로 장애물 회피는 하지 않는다 (경로는 SR-02 검증 서버가 확인)
+- AMR은 경유점이 포함된 승인 경로를 직선 구간별로 추종한다. 장애물 회피 경로는 제어기가 생성하지 않는다.
 
 MANIPULATE (PICK·PLACE): 브리지의 /arm/command로 넘기고 /arm/result를 RESULT로 바꿔 보고한다.
 정지(E-Stop·HOLD·STOP·TIMEOUT)되면 CANCEL을 보내 브리지가 팔·베이스를 그 자리에서 멈추게 한다.
 """
 from __future__ import annotations
 
+from collections import deque
 import math
 
 from .core import (HW_ERROR, INVALID, NO_HEARTBEAT, ROBOT_BUSY, ROBOT_HELD, TIMEOUT, UNSUPPORTED,
@@ -44,6 +45,7 @@ def yaw_from_quat(x, y, z, w) -> float:
 class DiffDriveCore(MockRobotCore):
     adapter_name = "mujoco_diff_drive"
     supported = {"MOVE_TO", "MANIPULATE", "STOP", "RESUME"}
+    follow_trajectory = False
 
     def __init__(self, robot_id, robot_type="MOBILE", frame_id="world", max_speed=0.4,
                  max_angular=MAX_ANGULAR):
@@ -55,6 +57,7 @@ class DiffDriveCore(MockRobotCore):
         self.command = (0.0, 0.0)  # 노드가 /cmd_vel로 내보낼 (선속도, 각속도)
         self.deadline = None
         self.mode = None            # "move" | "manipulate"
+        self.remaining_waypoints = deque()
         self.arm_outbox = []        # 노드가 /arm/command로 내보낼 명령
 
     # ---- odom 입력 ----
@@ -70,15 +73,52 @@ class DiffDriveCore(MockRobotCore):
         return [0.0, 0.0, math.sin(self.yaw / 2), math.cos(self.yaw / 2)]
 
     # ---- Action ----
+    def _route_waypoints(self, msg):
+        trajectory = msg.get("trajectory")
+        if trajectory is None or (isinstance(trajectory, list) and len(trajectory) <= 2):
+            return []
+        if not isinstance(trajectory, list):
+            raise ValueError("trajectory는 좌표 목록이어야 합니다.")
+        points = []
+        for waypoint in trajectory:
+            if not isinstance(waypoint, dict) or waypoint.get("frame_id", msg.get("frame_id")) != self.frame_id:
+                raise ValueError("trajectory 좌표계가 로봇과 다릅니다.")
+            position = waypoint.get("position")
+            if not isinstance(position, dict):
+                raise ValueError("trajectory.position에 x, y, z 좌표가 필요합니다.")
+            point = tuple(position.get(axis) for axis in ("x", "y", "z"))
+            if any(not isinstance(v, (int, float)) or isinstance(v, bool) or not math.isfinite(v) for v in point):
+                raise ValueError("trajectory 좌표는 유한한 숫자여야 합니다.")
+            if not math.isclose(point[2], 0.0, abs_tol=1e-6):
+                raise ValueError("AMR 경유점은 바닥 평면에 있어야 합니다.")
+            points.append(point)
+        if math.dist(points[0], self.position) > ARRIVAL_TOLERANCE_M:
+            raise ValueError("현재 AMR 위치가 trajectory 시작점과 다릅니다.")
+        target = ((msg.get("parameters") or {}).get("target_pose") or {}).get("position")
+        if not isinstance(target, (list, tuple)) or len(target) != 3:
+            raise ValueError("target_pose.position [x, y, z] 필요")
+        if not math.isclose(math.dist(points[-1], target), 0.0, abs_tol=1e-6):
+            raise ValueError("trajectory 끝점이 이동 목표와 다릅니다.")
+        return points[1:-1]
+
     def _on_move_to(self, msg, now):
         if self.odom_lost(now):
             return [self._result(msg.get("proposal_id"), False, HW_ERROR, "로봇 위치(/odom) 수신 없음", now)]
+        waypoints = []
+        if self.follow_trajectory and self.status == "IDLE" and not self.gate.heartbeat_lost(now):
+            try:
+                waypoints = self._route_waypoints(msg)
+            except (TypeError, ValueError, OverflowError) as exc:
+                return [self._result(msg.get("proposal_id"), False, INVALID, str(exc), now)]
         events = super()._on_move_to(msg, now)
         if self.status == "MOVING" and self.current is msg:
             self.mode = "move"
-            dist = math.hypot(self.target[0] - self.position[0], self.target[1] - self.position[1])
-            turn = math.pi / self.max_angular
-            self.deadline = now + 2 * (dist / self.speed + turn) + TIMEOUT_MARGIN_S
+            route = [self.position, *waypoints, self.target]
+            distance = sum(math.dist(start[:2], end[:2]) for start, end in zip(route, route[1:]))
+            turn = (len(route) - 1) * math.pi / self.max_angular
+            self.deadline = now + 2 * (distance / self.speed + turn) + TIMEOUT_MARGIN_S
+            self.remaining_waypoints.extend(route[2:])
+            self.target = route[1]
         return events
 
     def _on_manipulate(self, msg, now):
@@ -148,6 +188,10 @@ class DiffDriveCore(MockRobotCore):
         dx, dy = self.target[0] - self.position[0], self.target[1] - self.position[1]
         dist = math.hypot(dx, dy)
         if dist <= ARRIVAL_TOLERANCE_M:
+            if self.remaining_waypoints:
+                self.target = self.remaining_waypoints.popleft()
+                self.command = (0.0, 0.0)
+                return []
             self._clear_motion()
             self.status = "IDLE"
             return [self._result(pid, True, None, f"목표 도달 (오차 {dist * 100:.1f} cm)", now)]
@@ -165,3 +209,4 @@ class DiffDriveCore(MockRobotCore):
         self.command = (0.0, 0.0)
         self.deadline = None
         self.mode = None
+        self.remaining_waypoints.clear()

@@ -108,3 +108,17 @@ def test_late_place_success_after_estop_clears_holding(core):
     core.handle_load_result({"command_id": "p2", "success": True, "reason_code": None, "message": "m",
                              "held_object_id": None}, T0 + 1.2)
     assert core.holding is None
+
+
+def test_move_rejects_trajectory_with_wrong_start(core):
+    msg = {
+        "proposal_id": "wrong-start", "robot_id": "amr-01", "action_type": "MOVE_TO",
+        "status": "APPROVED", "frame_id": "world", "speed_limit": 0.4,
+        "parameters": {"target_pose": {"frame_id": "world", "position": [5.0, 2.0, 0.0]}},
+        "trajectory": [{"position": {"x": x, "y": y, "z": 0.0}}
+                       for x, y in [(3.0, 1.75), (4.0, 1.75), (5.0, 2.0)]],
+    }
+    events = core.handle_action(msg, T0)
+    assert events[-1]["reason_code"] == "INVALID"
+    assert core.status == "IDLE"
+    assert core.command == (0.0, 0.0)
