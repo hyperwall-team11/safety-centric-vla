@@ -59,6 +59,8 @@ PYTHONPATH="$PWD/outputs/warehouse-deps${PYTHONPATH:+:$PYTHONPATH}" pixi run war
 
 설치된 별도 ROS 환경을 재사용하려면 시연 스크립트에 `WAREHOUSE_ROS_PREFIX`를 지정합니다. 이 경우도 코드와 장면은 현재 체크아웃에서 읽습니다.
 
+발표 화면 포트를 바꾸려면 실행할 때 `WAREHOUSE_SCREEN_PORT`를 지정합니다. 별도 로컬 대시보드에서 요청하려면 `WAREHOUSE_DASHBOARD_ORIGIN`에 해당 화면의 origin을 지정합니다.
+
 ## AMR 전방 근접 정지
 
 창고 시뮬레이터는 AMR 01 전방 카메라의 깊이를 10Hz로 샘플링합니다. AMR 01이 전진 중이고 카메라 시야 안에서 차체 또는 적재 팔레트가 지나갈 직진 폭에 바닥 위 사람이나 물체가 있고 카메라 거리가 0.6m 이내이면 ROS 2 안전 토픽에 E-Stop을 발행합니다. 이 토픽은 창고 도메인의 어댑터에 공통으로 전달됩니다. 장애물이 사라진 뒤 기존 운영자 해제와 복귀 절차를 사용합니다.
