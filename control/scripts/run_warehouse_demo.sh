@@ -7,6 +7,7 @@ RENDER="$CONTROL/scripts/threejs_cctv"
 mkdir -p "$CONTROL/outputs"
 LOG="$(mktemp -d "$CONTROL/outputs/warehouse.XXXXXX")"
 BACKEND=http://127.0.0.1:8017
+export WAREHOUSE_SCREEN_PORT="${WAREHOUSE_SCREEN_PORT:-5181}"
 export PIXI_PROJECT_ROOT="$CONTROL"
 WAREHOUSE_EXTRA_PYTHONPATH="${PYTHONPATH:-}"
 WAREHOUSE_DEPS="$CONTROL/outputs/warehouse-deps"
@@ -71,8 +72,9 @@ fi
 "$PYTHON" -c 'import rclpy, mujoco, uvicorn, fastapi, redis'
 "$PYTHON" -c 'import rclpy, torch, transformers'
 "$PYTHON" - <<'PY'
+import os
 import socket
-for port in (5181, 8017, 8081, 8100, 8765):
+for port in (int(os.environ["WAREHOUSE_SCREEN_PORT"]), 8017, 8081, 8100, 8765):
     with socket.socket() as test:
         test.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
         try:
@@ -109,7 +111,7 @@ spawn detector "$PYTHON" "$ROOT/mujoco-demo/ros_camera_detect.py" \
   --hazard-zone-id 횡단진입구역 --robot-id amr-01 --camera-calib "$LOG/calibration.json" \
   --output "$LOG/detections.jsonl" --preview-jpeg "$LOG/detection.jpg"
 
-echo "발표 화면 http://127.0.0.1:5181"
+echo "발표 화면 http://127.0.0.1:$WAREHOUSE_SCREEN_PORT"
 echo "시연 로그 $LOG"
 wait_until "$latest_pid" detector 240 test -s "$LOG/detections.jsonl"
 echo "영상과 검출 준비를 발표 화면에서 확인하세요. 초기화하려면 Ctrl-C 후 같은 명령을 다시 실행하세요."

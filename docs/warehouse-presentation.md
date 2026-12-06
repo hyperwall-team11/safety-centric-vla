@@ -59,6 +59,8 @@ PYTHONPATH="$PWD/outputs/warehouse-deps${PYTHONPATH:+:$PYTHONPATH}" pixi run war
 
 설치된 별도 ROS 환경을 재사용하려면 시연 스크립트에 `WAREHOUSE_ROS_PREFIX`를 지정합니다. 이 경우도 코드와 장면은 현재 체크아웃에서 읽습니다.
 
+발표 화면 포트를 바꾸려면 실행할 때 `WAREHOUSE_SCREEN_PORT`를 지정합니다. 별도 로컬 대시보드에서 요청하려면 `WAREHOUSE_DASHBOARD_ORIGIN`에 해당 화면의 origin을 지정합니다.
+
 ## 발표 순서와 멘트
 
 1. **CCTV 01 · 운반 통로**를 크게 둡니다. “자재 공급 구역의 AMR에는 부품 상자가 실려 있습니다. 검증을 통과한 뒤 검사 스테이션으로 출발합니다.” 입력 `"검사스테이션"으로 이동해`를 제출합니다. 창고 화면은 제안을 만들고 안전 규칙과 사전 시뮬레이션을 통과한 경우에만 실행합니다. 거부되면 제안 검토에 위반 규칙과 사유가 표시됩니다.
