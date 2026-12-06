@@ -4,6 +4,7 @@ from collections import deque
 from datetime import datetime, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
+import os
 from pathlib import Path
 import threading
 import time
@@ -266,7 +267,8 @@ def make_handler(args, telemetry):
                 return self.send_json({"error": str(exc)}, 503)
 
         def do_POST(self):
-            local_origins = {"http://127.0.0.1:5181", "http://localhost:5181"}
+            local_origins = {f"http://{host}:{args.port}" for host in ("127.0.0.1", "localhost")}
+            local_origins.add(os.environ.get("WAREHOUSE_DASHBOARD_ORIGIN"))
             if (self.headers.get("Origin") not in local_origins | {None}
                     or self.headers.get_content_type() != "application/json"):
                 return self.send_json({"error": "발표 화면에서 JSON 요청을 보내세요."}, 403)
@@ -342,6 +344,7 @@ def main():
     parser.add_argument("--backend", default="http://127.0.0.1:8017")
     parser.add_argument("--video", default="http://127.0.0.1:8081")
     parser.add_argument("--directory", type=Path, required=True)
+    parser.add_argument("--port", type=int, default=os.environ.get("WAREHOUSE_SCREEN_PORT", "5181"))
     args = parser.parse_args()
     if args.mode == "register":
         register(args.backend)
@@ -359,7 +362,7 @@ def main():
         thread = threading.Thread(target=spin, daemon=True)
         thread.start()
         try:
-            with ThreadingHTTPServer(("127.0.0.1", 5181), make_handler(args, telemetry)) as server:
+            with ThreadingHTTPServer(("127.0.0.1", args.port), make_handler(args, telemetry)) as server:
                 server.daemon_threads = True
                 server.timeout = 0.25
                 while rclpy.ok():
