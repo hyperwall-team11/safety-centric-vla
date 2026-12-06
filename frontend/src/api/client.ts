@@ -91,9 +91,10 @@ export const api = {
     throw e;
   }),
 
-  previewTask: (instruction: string, frame_id?: string) => post<TaskOrderPreview>("/task-orders/preview", { instruction, frame_id }),
-  createTask: (instruction: string, frame_id?: string) =>
-    post<TaskOrder>("/task-orders/from-natural-language", { instruction, frame_id }, { "Idempotency-Key": crypto.randomUUID() }),
+  previewTask: (instruction: string, frame_id?: string, target_robot_id?: string) =>
+    post<TaskOrderPreview>("/task-orders/preview", { instruction, frame_id, target_robot_id }),
+  createTask: (instruction: string, frame_id?: string, target_robot_id?: string) =>
+    post<TaskOrder>("/task-orders/from-natural-language", { instruction, frame_id, target_robot_id }, { "Idempotency-Key": crypto.randomUUID() }),
   createProposal: (taskId: string, speedLimit?: number) =>
     post<ActionProposal>(`/task-orders/${taskId}/action-proposals`, speedLimit ? { speed_limit: speedLimit } : {}),
   createMapMoveProposal: (task: TaskOrder, frame: string, speed: number, route: { x: number; y: number }[]) =>

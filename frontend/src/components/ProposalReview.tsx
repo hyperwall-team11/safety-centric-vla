@@ -55,7 +55,10 @@ export function ProposalReview({ proposal, log, busy, act, waitForObservation }:
           {proposal.status === "SUCCEEDED" && "실행을 완료했습니다."}
           {(proposal.status === "FAILED" || proposal.status === "HELD") && (log?.result_message ?? "실행이 중단되었습니다.")}
         </span>
-        <small>속도 상한 {proposal.speed_limit} m/s{log?.evaluated_in_ms != null && ` · 판정 ${log.evaluated_in_ms.toFixed(1)}ms`}</small>
+        <small>{proposal.model_name === "openai-responses-action-provider" ? `LLM 제안 · ${proposal.model_version} · `
+          : proposal.model_name === "rule-based-action-planner" ? "규칙 기반 제안 · "
+          : proposal.model_name === "warehouse-patrol" ? "한 바퀴 순찰 제안 · " : ""}
+          속도 상한 {proposal.speed_limit} m/s{log?.evaluated_in_ms != null && ` · 판정 ${log.evaluated_in_ms.toFixed(1)}ms`}</small>
       </div>
 
       {ordered.length > 0 && (

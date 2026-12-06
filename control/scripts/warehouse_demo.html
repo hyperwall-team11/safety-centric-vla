@@ -96,6 +96,11 @@ async function refresh() {
       state.adapter === 'MOVING' ? '운반 중' : '서비스 준비 중';
     $('health').classList.toggle('live', ready || state.adapter === 'MOVING');
     const {detection, odom, hazards, events} = state;
+    if (!inspectingFall && !state.fall) {
+      $('fall-status').textContent = state.fall_scene === 'FALLEN' ? '낙상 장면 재연 완료 · CCTV 04에서 점검할 수 있습니다.' :
+        state.fall_scene === 'SCHEDULED' ? '낙상 장면 예약됨 · 서 있는 작업자가 2분 후 자동으로 쓰러집니다.' :
+        '작업자가 서서 대기 중 · 시연 준비를 기다립니다.';
+    }
     if (detection && detection.processed_at_utc !== currentDetection) {
       currentDetection = detection.processed_at_utc;
       cameras[1].querySelector('img').src = '/detection.jpg?t=' + encodeURIComponent(currentDetection);
@@ -156,7 +161,7 @@ $('inspect-fall').onclick = async () => {
   inspectingFall = true;
   $('inspect-fall').disabled = true;
   cameras.find(camera => camera.dataset.camera === 'cctv_4').click();
-  $('fall-status').textContent = 'CCTV 04 영상 5장을 Florence-2로 점검하는 중';
+  $('fall-status').textContent = 'CCTV 04에서 영상 5장을 Florence-2로 점검하는 중';
   try {
     showFall(await api('/inspect-fall', {}));
     showEvents();

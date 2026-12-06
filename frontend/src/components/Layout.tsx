@@ -28,9 +28,9 @@ export function Layout() {
     <div className="app">
       <header className="topbar">
         <div className="topbar-context">
-          <Link className="brand" to="/" aria-label="Aster Control 대시보드">
+          <Link className="brand" to="/" aria-label="Aster Guard 대시보드">
             <span className="brand-mark" aria-hidden="true" />
-            <span className="brand-name"><strong>Aster Control</strong><small>창고 운영 콘솔</small></span>
+            <span className="brand-name"><strong>Aster Guard</strong><small>창고 운영 콘솔</small></span>
           </Link>
           <div className="topbar-site">
             <select aria-label="현장 선택" value={isPlant ? "plant" : "warehouse"} onChange={(event) => {

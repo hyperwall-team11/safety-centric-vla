@@ -85,7 +85,7 @@ a:hover { text-decoration: underline; }
   width: 28px;
   height: 28px;
   flex: 0 0 28px;
-  background: #111;
+  background: var(--blue);
   clip-path: polygon(39% 3%, 61% 3%, 61% 36%, 92% 26%, 99% 47%, 68% 57%, 87% 83%, 69% 96%, 50% 70%, 31% 96%, 13% 83%, 32% 57%, 1% 47%, 8% 26%, 39% 36%);
 }
 .topnav { display: flex; align-items: center; justify-content: center; gap: 4px; }
