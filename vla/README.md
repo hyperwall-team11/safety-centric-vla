@@ -94,6 +94,10 @@ OpenVLA 운동 출력만으로 PICK/PLACE 완료를 추측하지 않습니다. C
 - `2`: Task `HELD`/`FAILED`, 안전 거절, 제어 실패, 또는 `--max-steps` 도달
 - `130`: 사용자 중단
 
+## 측정 기록
+
+- [2026-12-05 OpenVLA 7B 추론과 안전 게이트 판정 확인](benchmarks/2026-12-05-openvla-gate-a6000.md): A6000에서 3회 추론, 같은 제안이 위험 없음이면 승인·열린 CRITICAL 위험이면 거부
+
 ## 테스트
 
 GPU 없이 엔진 경계·HTTP·상태 머신·프레임·완료 신호를 검증합니다.
