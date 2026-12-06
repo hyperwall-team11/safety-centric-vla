@@ -21,6 +21,14 @@ export ROS_LOCALHOST_ONLY=1 ROS_DOMAIN_ID="${WAREHOUSE_ROS_DOMAIN_ID:-73}"
 export PYTHONPATH="${WAREHOUSE_EXTRA_PYTHONPATH:+$WAREHOUSE_EXTRA_PYTHONPATH:}$CONTROL/mujoco:$ROOT/mujoco-demo:$CONTROL/ros2_ws/src/mujoco_bridge:$CONTROL/ros2_ws/src/robot_adapter:$CONTROL/ros2_ws/src/safety_control${PYTHONPATH:+:$PYTHONPATH}"
 PYTHON="${WAREHOUSE_PYTHON:-python}"
 DEMO="$CONTROL/scripts/warehouse_demo.py"
+CV_DEVICE="${WAREHOUSE_CV_DEVICE:-cpu}"
+CAMERA_HZ=12.0
+CV_ENV=(env)
+if [[ "$CV_DEVICE" == cpu ]]; then
+  # Chromium과 PyTorch가 CPU를 공유하므로 렌더 요청과 추론 스레드 수를 제한한다.
+  CAMERA_HZ=2.0
+  CV_ENV+=( "OMP_NUM_THREADS=${WAREHOUSE_CV_CPU_THREADS:-2}" )
+fi
 PIDS=()
 cleanup() {
   if ((${#PIDS[@]})); then
@@ -81,33 +89,46 @@ for port in (5181, 8017, 8081, 8100, 8765):
             raise SystemExit(f"포트 {port}를 사용할 수 없습니다. {exc}") from exc
 PY
 
-spawn twin "$PYTHON" "$CONTROL/mujoco/twin_simulate.py"
+spawn twin env TWIN_WAREHOUSE_LAYOUT=1 "$PYTHON" "$CONTROL/mujoco/twin_simulate.py"
 spawn backend env BACKEND_STORE=memory BACKEND_CTL_ROS_ENABLED=1 BACKEND_CTL_RESULT_API="$BACKEND" \
   BACKEND_PERCEPTION_SAFETY_ENABLED=1 BACKEND_TWIN_SIMULATION_ENABLED=1 \
   BACKEND_TWIN_SIMULATE_TIMEOUT_SECONDS="${BACKEND_TWIN_SIMULATE_TIMEOUT_SECONDS:-5}" \
   "$PYTHON" -m uvicorn app.main:app --app-dir "$ROOT/backend" --host 127.0.0.1 --port 8017
 wait_until "$latest_pid" backend 35 http_ready "$BACKEND/health"
 "$PYTHON" "$DEMO" register --directory "$LOG"
+camera_zones=()
+while IFS= read -r camera_zone; do
+  [[ -z "$camera_zone" ]] || camera_zones+=( --camera-zone "$camera_zone" )
+done < "$LOG/camera-coverage.txt"
 
 spawn bridge "$PYTHON" -c 'from mujoco_bridge.bridge_node import main; main()' --ros-args \
   -p warehouse_demo:=true -p cctv_renderer:=threejs \
-  -p "camera_hz:=${WAREHOUSE_CAMERA_HZ:-12.0}" -p "threejs_data:=$LOG/data"
+  -p "camera_hz:=${WAREHOUSE_CAMERA_HZ:-$CAMERA_HZ}" -p "threejs_data:=$LOG/data"
 wait_until "$latest_pid" bridge 35 test -s "$LOG/data/scene.json"
 "$PYTHON" "$DEMO" calibration --directory "$LOG"
 
-spawn adapter "$PYTHON" -c 'from robot_adapter.amr_adapter_node import main; main()' --ros-args -p robot_id:=amr-01
+robot_ids="$("$PYTHON" -c 'from warehouse import WAREHOUSE_AMRS; print(*(amr.robot_id for amr in WAREHOUSE_AMRS))')"
+read -r -a robots <<< "$robot_ids"
+for robot_id in "${robots[@]}"; do
+  spawn "adapter-$robot_id" "$PYTHON" -c 'from robot_adapter.amr_adapter_node import main; main()' --ros-args \
+    -r "__node:=amr_adapter_${robot_id//-/_}" -p "robot_id:=$robot_id"
+done
 spawn renderer node "$RENDER/render.mjs" --ros --data "$LOG/data"
 spawn video "$PYTHON" -m mujoco_bridge.cctv_stream --ros-args \
   -p show_sim_clock:=true -p "scene_xml:=$CONTROL/mujoco/models/warehouse_scene.xml" \
   -p scene_robot_id:=amr-01 -p odom_topic:=/amr_01/odom \
   -p 'camera_ids:=[cctv_1,cctv_2,cctv_3,cctv_4,cctv_5,amr_camera]'
 spawn screen "$PYTHON" "$DEMO" serve --directory "$LOG"
-spawn detector "$PYTHON" "$ROOT/mujoco-demo/ros_camera_detect.py" \
-  --topic /cctv_2/image_raw --detector rtdetr --device "${WAREHOUSE_CV_DEVICE:-cpu}" \
+spawn detector "${CV_ENV[@]}" "$PYTHON" "$ROOT/mujoco-demo/ros_camera_detect.py" \
+  --topic /cctv_2/image_raw --topic /cctv_3/image_raw --topic /cctv_5/image_raw --detector rtdetr --device "$CV_DEVICE" \
   --model "${WAREHOUSE_CV_MODEL:-PekingU/rtdetr_r18vd}" --backend-url "$BACKEND" \
-  --covered-zone-id 횡단진입구역 --covered-zone-id 검사스테이션 \
+  --camera-zone cctv_2=횡단진입구역 --camera-zone cctv_2=검사스테이션 --camera-zone cctv_2=운반통로-관측구역 \
+  --camera-zone cctv_3=amr-02-출발지 --camera-zone cctv_3=amr-02-도착지 \
+  --camera-zone cctv_3=amr-03-출발지 --camera-zone cctv_3=amr-03-도착지 \
+  --camera-zone cctv_5=서쪽통로-정차지 --camera-zone cctv_5=서쪽통로-관측구역 \
+  "${camera_zones[@]}" \
   --hazard-zone-id 횡단진입구역 --robot-id amr-01 --camera-calib "$LOG/calibration.json" \
-  --output "$LOG/detections.jsonl" --preview-jpeg "$LOG/detection.jpg"
+  --output "$LOG/detections.jsonl" --preview-jpeg "$LOG/detection.jpg" --preview-topic /cctv_2/image_raw
 
 echo "발표 화면 http://127.0.0.1:5181"
 echo "시연 로그 $LOG"

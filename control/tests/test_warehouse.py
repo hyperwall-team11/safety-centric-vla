@@ -154,3 +154,102 @@ def test_fallen_worker_transitions_from_standing_to_horizontal_pose():
     assert np.ptp(before[:, 2]) > 1.0
     assert np.ptp(after[:, 0]) > 1.0
     assert np.max(after[:, 2]) < 0.55
+
+
+def test_dock_amrs_move_independently_within_cctv_3_view():
+    from robot_adapter.amr_core import AmrCore
+    from robot_adapter.diff_drive_core import ARRIVAL_TOLERANCE_M
+
+    model, data = build_warehouse()
+    amrs = PlantAmrs(model, data, WAREHOUSE_AMRS, preloaded=True)
+    camera = model.camera("cctv_3")
+    camera_position = data.cam_xpos[camera.id].copy()
+    camera_rotation = data.cam_xmat[camera.id].reshape(3, 3).copy()
+    vertical_extent = np.tan(np.radians(camera.fovy.item() / 2))
+
+    for amr in WAREHOUSE_AMRS[1:]:
+        for dock in (amr.warehouse_dock, amr.cell_dock):
+            for dx in (-0.5, 0.5):
+                for dy in (-0.5, 0.5):
+                    point = np.array([dock[0] + dx, dock[1] + dy, 0.0])
+                    x, y, z = (point - camera_position) @ camera_rotation
+                    assert z < 0
+                    assert abs(x) < -z * vertical_extent * (4 / 3)
+                    assert abs(y) < -z * vertical_extent
+
+        stopped = {other.robot_id: amrs.odom(other.robot_id)
+                   for other in WAREHOUSE_AMRS if other != amr}
+        core = AmrCore(amr.robot_id)
+        target = [*amr.cell_dock[:2], 0.0]
+        core.handle_heartbeat(0.0)
+        core.update_odom(*amrs.odom(amr.robot_id), 0.0)
+        move = {"proposal_id": f"move-{amr.robot_id}", "robot_id": amr.robot_id,
+                "action_type": "MOVE_TO", "status": "APPROVED", "frame_id": "world",
+                "speed_limit": 0.4, "parameters": {"target_pose": {"frame_id": "world", "position": target}}}
+        assert core.handle_action(move, 0.0)[0]["kind"] == "ACK"
+        for tick in range(1, 1000):
+            now = tick * 0.02
+            core.handle_heartbeat(now)
+            core.update_odom(*amrs.odom(amr.robot_id), now)
+            events = core.tick(now, 0.02)
+            amrs.set_velocity(amr.robot_id, *core.command)
+            amrs.step(data, 0.02)
+            if events:
+                assert events[-1]["kind"] == "RESULT" and events[-1]["success"]
+                break
+        else:
+            raise AssertionError(f"{amr.robot_id} 도착 결과가 없음")
+
+        np.testing.assert_allclose(amrs.odom(amr.robot_id)[:2], target[:2], atol=ARRIVAL_TOLERANCE_M)
+        assert {robot_id: amrs.odom(robot_id) for robot_id in stopped} == stopped
+
+
+def test_amr_follows_approved_waypoint_in_mujoco():
+    from robot_adapter.amr_core import AmrCore
+    from robot_adapter.diff_drive_core import ARRIVAL_TOLERANCE_M
+
+    model, data = build_warehouse()
+    amrs = PlantAmrs(model, data, WAREHOUSE_AMRS, preloaded=True)
+    core = AmrCore(AMR.robot_id)
+    start = (*AMR.warehouse_dock[:2], 0.0)
+    corner = (start[0] + 0.7, start[1], 0.0)
+    goal = (corner[0], corner[1] + 0.5, 0.0)
+    move = {
+        "proposal_id": "waypoint-move", "robot_id": AMR.robot_id, "status": "APPROVED",
+        "action_type": "MOVE_TO", "frame_id": "world", "speed_limit": 0.4,
+        "parameters": {"target_pose": {"frame_id": "world", "position": goal}},
+        "trajectory": [{"position": dict(zip(("x", "y", "z"), point))}
+                       for point in (start, corner, goal)],
+    }
+    core.handle_heartbeat(0.0)
+    core.update_odom(*amrs.odom(AMR.robot_id), 0.0)
+    assert core.handle_action(move, 0.0)[0]["kind"] == "ACK"
+
+    passed_corner = False
+    for tick in range(1, 1000):
+        now = tick * 0.02
+        core.handle_heartbeat(now)
+        odom = amrs.odom(AMR.robot_id)
+        core.update_odom(*odom, now)
+        if np.linalg.norm(np.subtract(odom[:2], corner[:2])) <= ARRIVAL_TOLERANCE_M:
+            passed_corner = True
+        events = core.tick(now, 0.02)
+        amrs.set_velocity(AMR.robot_id, *core.command)
+        amrs.step(data, 0.02)
+        if events:
+            assert events[-1]["kind"] == "RESULT" and events[-1]["success"]
+            break
+    else:
+        raise AssertionError("최종 목적지 도착 결과가 없음")
+
+    assert passed_corner
+    assert np.linalg.norm(np.subtract(amrs.odom(AMR.robot_id)[:2], goal[:2])) <= ARRIVAL_TOLERANCE_M
+
+
+def test_cctv_coverage_includes_transport_and_west_coordinate_goals():
+    from warehouse_coverage import camera_coverage
+
+    regions = list(camera_coverage((-11.0, -10.55, 11.8, 9.85)))
+    for expected, (x, y) in (("cctv_2", (-1.97, -4.28)), ("cctv_5", (-5.75, -4.32))):
+        assert any(camera == expected and left <= x <= right and bottom <= y <= top
+                   for camera, (left, bottom, right, top) in regions)
