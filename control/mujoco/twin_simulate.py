@@ -22,8 +22,10 @@ from __future__ import annotations
 import argparse
 import json
 import math
+import os
 import time
 from datetime import datetime
+from functools import lru_cache
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
@@ -35,16 +37,18 @@ import arms
 from twin import ROBOT_SHAPES, WORKER_BODY_RADIUS_M, WORKER_MARGIN_M, TwinError, build_twin, build_twin_xml
 
 CONTRACT_VERSION = "backend-ctl/0.2"
+WAYPOINT_CONTRACT_VERSION = "backend-ctl/0.3"
 SUPPORTED_ACTIONS = {"MOVE_TO", "MANIPULATE"}  # MANIPULATE는 #95에서 추가 (형식은 잠정)
 DEFAULT_PORT = 8100  # 제어 계약 13장 기본 주소 http://127.0.0.1:8100
 
-# 아래 세 값은 #50(ONT 판정 기준·시간 제한)이 확정되기 전의 잠정값이다. 확정되면 그 값으로 바꾼다.
+# 아래 두 값은 #50(ONT 판정 기준·시간 제한)이 확정되기 전의 잠정값이다. 확정되면 그 값으로 바꾼다.
 # Worker 스냅샷 허용 나이: 스키마 v1.1 Sensor `last_frame_at` 2초 무수신 시 DEGRADED와 같은 기준
 SNAPSHOT_MAX_AGE_S = 2.0
 # 작업자와의 여유 거리(몸 표면 사이, CV 여유 반경 제외) 하한: 스키마 v1.1 Zone `estop_distance` 기본값 0.6 m
 UNSAFE_DISTANCE_M = 0.6
-# 한 요청에서 시뮬레이션할 최대 구간. 이 안에 목표에 닿지 못하면 GOAL_NOT_REACHED
-MAX_HORIZON_S = 30.0
+# 팔의 계획 시간 제한과 이동 적분의 요청당 연산량 제한.
+MANIPULATE_MAX_HORIZON_S = 30.0
+MAX_MOVE_INTEGRATION_STEPS = 200_000
 
 GOAL_TOLERANCE_M = 0.05
 # 작업자 이동 예측(#97) 잠정값. CV·ONT가 속도 입력과 기준을 정하면(#50) 바꾼다.
@@ -60,6 +64,7 @@ DD_HEADING_TOLERANCE_RAD = math.radians(5)
 DD_K_ANGULAR = 2.0
 DD_K_LINEAR = 1.0
 DD_MAX_ANGULAR = 0.8
+DD_TIMEOUT_MARGIN_S = 10.0
 # MOVE_TO는 바닥 평면(z=0) 이동만 판정한다. target_pose z가 이 범위를 벗어나면 판정 불가(ERROR)
 PLANAR_Z_TOLERANCE_M = 0.05
 SNAPSHOT_CLOCK_SKEW_S = 0.5  # observed_at이 snapshot_at보다 이만큼 넘게 미래면 시계 오류로 거부
@@ -118,7 +123,7 @@ class WorkerMotion:
     여유 반경을 ``WORKER_MARGIN_GROWTH_MPS``씩 키운다. ``velocity``가 없으면 스냅샷 위치에 고정한다.
     """
 
-    def __init__(self, model, workers_state, snapshot_at):
+    def __init__(self, model, workers_state, snapshot_at, *, extrapolate=True):
         self.model = model
         items = workers_state.get("items") or []
         bodies = [i for i in range(model.nbody) if model.body(i).name.startswith("worker:")]
@@ -144,7 +149,7 @@ class WorkerMotion:
                 "mocap": int(model.body_mocapid[body_id]),
                 "geom": geom_id,
                 "start": (float(model.body_pos[body_id][0]), float(model.body_pos[body_id][1])),
-                "velocity": velocity,
+                "velocity": velocity if extrapolate else None,
                 "margin": WORKER_MARGIN_M,
             })
 
@@ -168,11 +173,43 @@ class WorkerMotion:
         return {w["geom"]: w["margin"] for w in self.workers}
 
 
-def _robot_contacts(model, data, geom_id):
+@lru_cache(maxsize=1)
+def _warehouse_boxes():
+    from warehouse import build_warehouse
+
+    model, data = build_warehouse()
+    return [
+        (data.geom_xpos[g].copy(), model.geom_quat[g].copy(), model.geom_size[g].copy())
+        for g in range(model.ngeom)
+        if model.geom_bodyid[g] == 0 and model.geom_type[g] == mujoco.mjtGeom.mjGEOM_BOX
+        and model.geom_contype[g] and model.geom_conaffinity[g]
+        and data.geom_xpos[g, 2] + model.geom_size[g, 2] > GOAL_TOLERANCE_M
+    ]
+
+
+def _build_warehouse_route_twin(state, robot_id):
+    spec = mujoco.MjSpec.from_string(build_twin_xml(state))
+    geom = spec.geom(f"robot:{robot_id}")
+    geom.size[0] = max(geom.size[0], math.hypot(0.55, 0.42))
+    for index, (pos, quat, size) in enumerate(_warehouse_boxes()):
+        spec.worldbody.add_geom(name=f"warehouse-box:{index}", type=mujoco.mjtGeom.mjGEOM_BOX,
+                                pos=pos, quat=quat, size=size)
+    model = spec.compile()
+    data = mujoco.MjData(model)
+    mujoco.mj_forward(model, data)
+    return model, data
+
+
+def _robot_contacts(data, geom_id, worker_geoms):
+    worker_contact = False
     for contact in data.contact[:data.ncon]:
-        if geom_id in (contact.geom1, contact.geom2):
-            return True
-    return False
+        if geom_id not in (contact.geom1, contact.geom2):
+            continue
+        other_geom = contact.geom2 if contact.geom1 == geom_id else contact.geom1
+        if other_geom not in worker_geoms:
+            return True, worker_contact
+        worker_contact = True
+    return False, worker_contact
 
 
 def simulate(req):
@@ -188,8 +225,9 @@ def simulate(req):
 def _simulate(req, started):
     if not isinstance(req, dict):
         raise SimulationError("request body must be a JSON object")
-    if req.get("contract_version") != CONTRACT_VERSION:
-        raise SimulationError(f"contract_version must be {CONTRACT_VERSION!r}")
+    version = req.get("contract_version")
+    if version not in (CONTRACT_VERSION, WAYPOINT_CONTRACT_VERSION):
+        raise SimulationError(f"unsupported contract_version {version!r}")
     snapshot_id = req.get("snapshot_id")
     if not isinstance(snapshot_id, str) or not snapshot_id:
         raise SimulationError("snapshot_id is required")
@@ -201,6 +239,8 @@ def _simulate(req, started):
         raise SimulationError("state is required")
     check_snapshot_fresh(req.get("snapshot_at"), state.get("workers"))
     if action.get("action_type") == "MANIPULATE":
+        if version != CONTRACT_VERSION or action.get("waypoints"):
+            raise SimulationError("waypoints are only supported for MOVE_TO")
         return _simulate_manipulate(action, state, snapshot_id, started, req.get("snapshot_at"))
 
     target = action.get("target_pose") or {}
@@ -218,13 +258,27 @@ def _simulate(req, started):
     if not (math.isfinite(speed) and speed > 0) or not all(math.isfinite(v) for v in goal):
         raise SimulationError("speed_limit and target_pose must be finite, speed_limit > 0")
 
+    warehouse_route = version == WAYPOINT_CONTRACT_VERSION
+    raw_waypoints = action.get("waypoints", [])
+    if ("waypoints" in action) != warehouse_route:
+        raise SimulationError("waypoints require the waypoint contract_version")
+    if not isinstance(raw_waypoints, list):
+        raise SimulationError("waypoints must be an array")
+    waypoints = [_vec3(point, "waypoint") for point in raw_waypoints]
+    if any(abs(point[2]) > 1e-6 for point in waypoints):
+        raise SimulationError("waypoints must be on the floor")
+    warehouse_layout = os.getenv("TWIN_WAREHOUSE_LAYOUT") == "1"
+    if warehouse_route and not warehouse_layout:
+        raise SimulationError("warehouse collision layout is required for waypoints")
     robot_id = action.get("robot_id")
     robots = [dict(r) for r in state.get("robots") or []]
     for robot in robots:
         robot.setdefault("robot_type", CONSERVATIVE_ROBOT_TYPE)
     if robot_id not in {r.get("robot_id") for r in robots}:
         raise SimulationError(f"robot {robot_id!r} is not in state.robots")
-    if any(r.get("robot_model") in arms.ARM_MODELS for r in robots):
+    if warehouse_route:
+        model, data = _build_warehouse_route_twin({**state, "robots": robots}, robot_id)
+    elif any(r.get("robot_model") in arms.ARM_MODELS for r in robots):
         # 로봇 팔도 장애물이다. 원기둥 대신 실제 팔 모델(현재 관절각)을 붙여 접촉을 본다
         model, data, _ = build_manipulation_twin({**state, "robots": robots})
     else:
@@ -249,29 +303,56 @@ def _simulate(req, started):
         return (float(data.xpos[body.id][0]), float(data.xpos[body.id][1]))
 
     start = world()
-    motion = WorkerMotion(model, state["workers"], req.get("snapshot_at"))
+    # 창고 AMR은 최신 관측 위치와 기본 여유 반경으로 검사한다. CV 속도를 주행 끝까지 외삽하지 않는다.
+    motion = WorkerMotion(model, state["workers"], req.get("snapshot_at"), extrapolate=not warehouse_layout)
     motion.apply(data, 0.0)
     mujoco.mj_forward(model, data)
 
     def gap(x, y):
-        # 로봇과 작업자 몸 표면 사이 거리. CV 여유 반경은 빼지 않고 접촉 판정(COLLISION)에만 쓴다
+        # 로봇과 작업자 몸 표면 사이 거리. CV 여유 반경은 별도 작업자 안전 여유 판정에 사용한다
         return min((math.dist((x, y), w) - robot_radius - WORKER_BODY_RADIUS_M
                     for w in motion.positions(data)), default=None)
 
     dt = float(model.opt.timestep)
     min_gap = gap(*start)
-    if _robot_contacts(model, data, geom_id):
+    worker_geoms = frozenset(motion.margin_by_geom())
+    collision, worker_contact = _robot_contacts(data, geom_id, worker_geoms)
+    if collision:
         return _response("COLLISION", snapshot_id, started, min_distance=min_gap, contact_at=0.0)
 
     # 차동 구동 제어기를 그대로 적분한다: 방향 오차가 5°를 넘으면 제자리 회전, 아니면 방향을 보정하며 전진
     x, y, heading = start[0], start[1], yaw
     t = 0.0
-    steps = math.ceil(MAX_HORIZON_S / dt - 1e-9)
+    # DiffDriveCore와 같은 주행 마감. 거리와 속도에 따라 회전·감속 여유를 포함한다.
+    route = [start, *(point[:2] for point in waypoints), goal]
+    distance = sum(math.dist(a, b) for a, b in zip(route, route[1:]))
+    horizon_s = 2 * (distance / speed + (len(route) - 1) * math.pi / DD_MAX_ANGULAR) + DD_TIMEOUT_MARGIN_S
+    targets = iter(route[1:])
+    target_xy = next(targets)
+    reached = False
+    required_steps = horizon_s / dt
+    if not math.isfinite(required_steps) or required_steps > MAX_MOVE_INTEGRATION_STEPS:
+        raise SimulationError("MOVE_TO exceeds the simulation integration budget")
+    steps = math.ceil(required_steps - 1e-9)
     for step in range(1, steps + 1):
-        dx, dy = goal[0] - x, goal[1] - y
+        dx, dy = target_xy[0] - x, target_xy[1] - y
         dist = math.hypot(dx, dy)
         if dist <= GOAL_TOLERANCE_M:
-            break
+            target_xy = next(targets, None)
+            if target_xy is None:
+                reached = True
+                break
+            t = step * dt
+            motion.apply(data, t)
+            mujoco.mj_forward(model, data)
+            g = gap(x, y)
+            if g is not None:
+                min_gap = g if min_gap is None else min(min_gap, g)
+            collision, touches_worker = _robot_contacts(data, geom_id, worker_geoms)
+            worker_contact |= touches_worker
+            if collision:
+                return _response("COLLISION", snapshot_id, started, min_distance=min_gap, contact_at=t, horizon=t)
+            continue
         err = math.atan2(math.sin(math.atan2(dy, dx) - heading), math.cos(math.atan2(dy, dx) - heading))
         w = max(-DD_MAX_ANGULAR, min(DD_MAX_ANGULAR, DD_K_ANGULAR * err))
         v = 0.0 if abs(err) > DD_HEADING_TOLERANCE_RAD else min(speed, DD_K_LINEAR * dist)
@@ -285,12 +366,14 @@ def _simulate(req, started):
         g = gap(x, y)
         if g is not None:
             min_gap = g if min_gap is None else min(min_gap, g)
-        if _robot_contacts(model, data, geom_id):
+        collision, touches_worker = _robot_contacts(data, geom_id, worker_geoms)
+        worker_contact |= touches_worker
+        if collision:
             return _response("COLLISION", snapshot_id, started, min_distance=min_gap, contact_at=t,
                              horizon=t)
 
-    reached = math.dist(world(), goal) <= GOAL_TOLERANCE_M
-    if min_gap is not None and min_gap < UNSAFE_DISTANCE_M:
+    reached = reached or (target_xy == goal and math.dist(world(), goal) <= GOAL_TOLERANCE_M)
+    if worker_contact or (min_gap is not None and min_gap < UNSAFE_DISTANCE_M):
         result = "UNSAFE_DISTANCE"
     elif not reached:
         result = "GOAL_NOT_REACHED"
@@ -447,9 +530,9 @@ def _simulate_manipulate(action, state, snapshot_id, started, snapshot_at):
         return _response("COLLISION", snapshot_id, started, min_distance=min_gap, contact_at=0.0)
     t = 0.0
     for p in plan.points:
-        if p.t > MAX_HORIZON_S:
+        if p.t > MANIPULATE_MAX_HORIZON_S:
             return _response("GOAL_NOT_REACHED", snapshot_id, started, min_distance=min_gap, horizon=t,
-                             detail=f"plan needs {plan.duration:.1f}s > {MAX_HORIZON_S}s")
+                             detail=f"plan needs {plan.duration:.1f}s > {MANIPULATE_MAX_HORIZON_S}s")
         t = p.t
         kin.set(data, p.q)
         mujoco.mj_kinematics(model, data)
@@ -512,6 +595,8 @@ def main():
         req = json.loads(args.request.read_text(encoding="utf-8"))
         print(json.dumps(simulate(req), ensure_ascii=False, indent=2))
         return
+    if os.getenv("TWIN_WAREHOUSE_LAYOUT") == "1":
+        _warehouse_boxes()
     server = make_server(args.host, args.port)
     print(f"MuJoCo ② 사전 시뮬레이션: http://{args.host}:{args.port}/twin/simulate")
     server.serve_forever()

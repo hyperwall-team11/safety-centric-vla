@@ -43,6 +43,7 @@ from .ctl_bridge import (
 from .models import (
     ActionProposal,
     ActionType,
+    CoordinateDestination,
     AdapterAckEvent,
     AdapterAckRecord,
     AdapterAckStatus,
@@ -1611,6 +1612,15 @@ def evaluate_current_safety(
             ),
         ),
     )
+    if proposal.action_type == ActionType.MOVE_TO and (
+        len(proposal.trajectory or []) > 2
+        or (robot.control_adapter == "amr_adapter" and isinstance(task.destination, CoordinateDestination))
+    ):
+        collision_rule = store.rules.get(COLLISION_RULE_ID)
+        if collision_rule is None or not collision_rule.enabled:
+            rule_results.append(RuleResult(
+                rule_id=COLLISION_RULE_ID, passed=False, reason="경유점 이동은 사전 충돌 검증이 필요합니다."
+            ))
     return rule_results, hazard_ids, estop_requested
 
 

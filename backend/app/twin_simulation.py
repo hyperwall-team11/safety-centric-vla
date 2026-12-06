@@ -31,6 +31,7 @@ from .models import (
 )
 
 CONTRACT_VERSION = "backend-ctl/0.2"
+WAYPOINT_CONTRACT_VERSION = "backend-ctl/0.3"
 COLLISION_RULE_ID = "rule-collision"
 TWIN_SIMULATION_ENABLED_ENV = "BACKEND_TWIN_SIMULATION_ENABLED"
 TWIN_SIMULATE_URL_ENV = "BACKEND_TWIN_SIMULATE_URL"
@@ -124,28 +125,35 @@ def _yaw(pose) -> float:
     return math.atan2(2 * (q.w * q.z + q.x * q.y), 1 - 2 * (q.y * q.y + q.z * q.z))
 
 
-def _check_straight_trajectory(proposal: ActionProposal, target_pose: dict[str, Any]) -> None:
-    """CTL 어댑터는 방향을 맞춘 뒤 현재 위치에서 `target_pose`까지 직선 0.05 m 이내로 움직이고, 트윈은 같은 궤적을 본다.
-
-    경유점이 있거나 끝점이 목표와 다른 trajectory는 시뮬레이션한 경로와 규칙 1~8이 검사한 경로가 달라지므로 차단한다.
-    """
+def _move_waypoints(proposal: ActionProposal, target_pose: dict[str, Any], robot: Robot) -> list[list[float]]:
     trajectory = proposal.trajectory
     if not trajectory:
-        return
-    if len(trajectory) != 2:
-        raise TwinSimulationError(
-            f"경유점이 있는 trajectory({len(trajectory)}개 점)는 직선 이동만 시뮬레이션하는 트윈으로 검증할 수 없음"
-        )
-    end = trajectory[-1].get("position") if isinstance(trajectory[-1], dict) else None
+        return []
+    if len(trajectory) < 2:
+        raise TwinSimulationError("trajectory에는 시작점과 끝점이 필요합니다.")
+    if len(trajectory) > 2 and (proposal.action_type != ActionType.MOVE_TO or robot.control_adapter != "amr_adapter"):
+        raise TwinSimulationError("경유점 이동을 지원하는 AMR 어댑터가 필요합니다.")
+    points = []
     try:
-        end_xyz = [float(end["x"]), float(end["y"]), float(end["z"])]
-    except (KeyError, TypeError, ValueError) as exc:
-        raise TwinSimulationError("trajectory 끝점 position 형식 오류") from exc
-    if (
-        target_pose.get("frame_id") != proposal.frame_id
-        or math.dist(end_xyz, target_pose["position"]) > TRAJECTORY_TARGET_TOLERANCE_M
-    ):
+        for point in trajectory:
+            if point.get("frame_id", proposal.frame_id) != proposal.frame_id:
+                raise ValueError
+            position = point["position"]
+            xyz = [position[axis] for axis in ("x", "y", "z")]
+            if any(isinstance(v, bool) or not isinstance(v, (int, float)) or not math.isfinite(v) for v in xyz):
+                raise ValueError
+            points.append(xyz)
+    except (AttributeError, KeyError, TypeError, ValueError, OverflowError) as exc:
+        raise TwinSimulationError("trajectory의 좌표 또는 좌표계 형식 오류") from exc
+    tolerance = 1e-6 if len(points) > 2 else TRAJECTORY_TARGET_TOLERANCE_M
+    if target_pose.get("frame_id") != proposal.frame_id or math.dist(points[-1], target_pose["position"]) > tolerance:
         raise TwinSimulationError("trajectory 끝점이 실제 전송 목표(target_pose)와 다름")
+    if len(points) > 2:
+        if any(abs(point[2]) > 1e-6 for point in points):
+            raise TwinSimulationError("경유점은 바닥 평면에 있어야 합니다.")
+        if math.dist(points[0], _xyz(robot.pose)) > TRAJECTORY_TARGET_TOLERANCE_M:
+            raise TwinSimulationError("trajectory 시작점이 현재 로봇 위치와 다름")
+    return points[1:-1]
 
 
 # 두 관측이 너무 가깝거나 오래 떨어져 있으면 위치 차이를 속도로 외삽하지 않는다.
@@ -254,7 +262,11 @@ def build_simulation_request(
     target_pose = command["parameters"].get("target_pose")
     if not isinstance(target_pose, dict):
         raise TwinSimulationError("요청 생성 실패: target_pose 없음")
-    _check_straight_trajectory(proposal, target_pose)
+    waypoints = _move_waypoints(proposal, target_pose, robot)
+    use_warehouse_layout = bool(waypoints) or (
+        robot.control_adapter == "amr_adapter" and proposal.action_type == ActionType.MOVE_TO
+        and proposal.parameters.get("target_pose", {}).get("type") == "COORDINATE"
+    )
 
     worker_state = None
     if workers is not None and workers_observed_at is not None:
@@ -272,7 +284,7 @@ def build_simulation_request(
             ],
         }
     return {
-        "contract_version": CONTRACT_VERSION,
+        "contract_version": WAYPOINT_CONTRACT_VERSION if use_warehouse_layout else CONTRACT_VERSION,
         "proposal_id": proposal.proposal_id,
         "snapshot_id": snapshot_id,
         "snapshot_at": _iso(snapshot_at),
@@ -281,6 +293,7 @@ def build_simulation_request(
             "robot_id": proposal.robot_id,
             "target_pose": target_pose,
             "speed_limit": command["speed_limit"],
+            **({"waypoints": waypoints} if use_warehouse_layout else {}),
         },
         "state": {
             "robots": [
@@ -302,7 +315,7 @@ def build_simulation_request(
                     "frame_id": z.frame_id,
                     "geometry": z.geometry,
                 }
-                for z in zones
+                for z in zones if not z.zone_id.startswith("cctv-coverage-")
             ],
         },
     }

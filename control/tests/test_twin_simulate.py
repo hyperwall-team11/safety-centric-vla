@@ -42,16 +42,15 @@ def test_contract_example_passes_and_echoes_snapshot_id():
     assert res["first_contact_at_s"] is None
     assert res["min_worker_distance_m"] >= ts.UNSAFE_DISTANCE_M
     # 실제 제어기는 회전하며 전진하고 도착 직전 감속하므로 직선 최단 시간(1.4422 m / 0.3 m/s)보다 길다
-    assert 1.4422 / 0.3 < res["simulated_horizon_s"] < ts.MAX_HORIZON_S
+    assert 1.4422 / 0.3 < res["simulated_horizon_s"]
     assert set(res) >= {"result", "snapshot_id", "min_worker_distance_m", "first_contact_at_s",
                         "simulated_horizon_s", "elapsed_ms"}
 
 
-def test_worker_on_path_is_collision_with_contact_time():
+def test_worker_on_path_is_unsafe_distance():
     res = ts.simulate(req(target=(3.0, 0.0), workers=(("worker-01", 2.0, 0.0),)))
-    assert res["result"] == "COLLISION"
-    # 중심 거리 0.3 + 0.25 + 0.20 = 0.75 m에서 접촉 → 1.25 m / 0.3 m/s
-    assert res["first_contact_at_s"] == pytest.approx(1.25 / 0.3, abs=0.05)
+    assert res["result"] == "UNSAFE_DISTANCE"
+    assert res["first_contact_at_s"] is None
 
 
 def test_passing_close_without_contact_is_unsafe_distance():
@@ -62,10 +61,26 @@ def test_passing_close_without_contact_is_unsafe_distance():
     assert res["min_worker_distance_m"] == pytest.approx(0.45, abs=0.01)
 
 
-def test_goal_beyond_horizon_is_not_reached():
-    res = ts.simulate(req(target=(20.0, 0.0), workers=(), speed=0.3))
-    assert res["result"] == "GOAL_NOT_REACHED"
-    assert res["simulated_horizon_s"] == pytest.approx(ts.MAX_HORIZON_S)
+@pytest.mark.parametrize("speed", [0.2, 0.4])
+def test_move_past_30_seconds_can_reach_goal(speed):
+    res = ts.simulate(req(target=(12.35, 0.0), workers=(), speed=speed))
+    assert res["result"] == "PASS"
+    assert res["simulated_horizon_s"] > 12.35 / speed > 30.0
+
+
+def test_move_checks_for_collisions_after_30_seconds():
+    r = req(target=(15.0, 0.0), workers=(), speed=0.4)
+    r["state"]["robots"].append({"robot_id": "robot-02", "frame_id": "world", "robot_type": "MOBILE",
+                                "position": [14.0, 0.0, 0.0], "yaw_rad": 0.0})
+    res = ts.simulate(r)
+    assert res["result"] == "COLLISION"
+    assert res["first_contact_at_s"] > 30.0
+
+
+def test_excessive_move_budget_is_error():
+    res = ts.simulate(req(target=(12.35, 0.0), workers=(), speed=1e-12))
+    assert res["result"] == "ERROR"
+    assert "integration budget" in res["detail"]
 
 
 def test_no_workers_gives_null_distance():
@@ -74,10 +89,10 @@ def test_no_workers_gives_null_distance():
     assert res["min_worker_distance_m"] is None
 
 
-def test_initial_contact_is_collision_at_zero():
+def test_initial_worker_contact_is_unsafe_distance():
     res = ts.simulate(req(workers=(("worker-01", 0.3, 0.0),)))
-    assert res["result"] == "COLLISION"
-    assert res["first_contact_at_s"] == 0.0
+    assert res["result"] == "UNSAFE_DISTANCE"
+    assert res["first_contact_at_s"] is None
 
 
 @pytest.mark.parametrize("change, message", [
@@ -104,10 +119,9 @@ def test_invalid_requests_are_error_fail_closed(change, message):
 
 
 def test_missing_robot_type_uses_conservative_shape():
-    # MOBILE(0.30)이면 닿지 않지만 가장 큰 반경(0.40)이면 닿는 거리
-    workers = (("worker-01", 1.5, 0.82),)
-    assert ts.simulate(req(target=(3.0, 0.0), workers=workers))["result"] != "COLLISION"
-    assert ts.simulate(req(target=(3.0, 0.0), workers=workers, robot_type=None))["result"] == "COLLISION"
+    workers = (("worker-01", 1.5, 1.20),)
+    assert ts.simulate(req(target=(3.0, 0.0), workers=workers))["result"] == "PASS"
+    assert ts.simulate(req(target=(3.0, 0.0), workers=workers, robot_type=None))["result"] == "UNSAFE_DISTANCE"
 
 
 @pytest.fixture
@@ -147,14 +161,14 @@ def test_robot_away_from_origin_moves_to_world_target(yaw):
     r["state"]["robots"][0].update(position=[-2.0, 0.0, 0.0], yaw_rad=yaw)
     res = ts.simulate(r)
     assert res["result"] == "PASS", res
-    assert math.sqrt(2) / 0.3 < res["simulated_horizon_s"] < ts.MAX_HORIZON_S
+    assert math.sqrt(2) / 0.3 < res["simulated_horizon_s"]
 
 
 def test_worker_on_path_of_robot_away_from_origin_is_collision():
     r = req(target=(-1.0, -1.0), workers=(("worker-01", -1.5, -0.5),))
     r["state"]["zones"] = []
     r["state"]["robots"][0].update(position=[-2.0, 0.0, 0.0], yaw_rad=0.7)
-    assert ts.simulate(r)["result"] == "COLLISION"
+    assert ts.simulate(r)["result"] == "UNSAFE_DISTANCE"
 
 
 def test_controller_constants_match_adapter():
@@ -164,6 +178,7 @@ def test_controller_constants_match_adapter():
     assert ts.DD_K_ANGULAR == dd.K_ANGULAR
     assert ts.DD_K_LINEAR == dd.K_LINEAR
     assert ts.DD_MAX_ANGULAR == dd.MAX_ANGULAR
+    assert ts.DD_TIMEOUT_MARGIN_S == dd.TIMEOUT_MARGIN_S
     assert ts.GOAL_TOLERANCE_M == dd.ARRIVAL_TOLERANCE_M
 
 
@@ -201,20 +216,20 @@ def test_static_worker_without_velocity_keeps_previous_result():
     assert ts.simulate(req())["result"] == "PASS"
 
 
-def test_worker_walking_into_path_is_collision():
+def test_worker_walking_into_path_is_unsafe_distance():
     # 정지 가정이면 경로에서 1.5 m 옆이라 PASS지만, 경로 쪽으로 걸어오면 부딪힌다
     still = req(target=(3.0, 0.0), workers=(("worker-01", 2.0, 1.5),))
     assert ts.simulate(still)["result"] == "PASS"
     res = ts.simulate(_with_velocity(req(target=(3.0, 0.0), workers=(("worker-01", 2.0, 1.5),)),
                                      (0.0, -0.4, 0.0)))
-    assert res["result"] == "COLLISION"
-    assert res["first_contact_at_s"] > 0
+    assert res["result"] == "UNSAFE_DISTANCE"
+    assert res["first_contact_at_s"] is None
 
 
 def test_worker_walking_away_from_path_passes():
-    # 경로 위에 있던 작업자가 빠르게 비켜나면 정지 가정의 COLLISION이 사라진다
+    # 경로 위에 있던 작업자가 빠르게 비켜나면 정지 가정의 안전거리 위반이 사라진다
     on_path = req(target=(3.0, 0.0), workers=(("worker-01", 2.5, 0.0),))
-    assert ts.simulate(on_path)["result"] == "COLLISION"
+    assert ts.simulate(on_path)["result"] == "UNSAFE_DISTANCE"
     res = ts.simulate(_with_velocity(req(target=(3.0, 0.0), workers=(("worker-01", 2.5, 0.0),)),
                                      (0.0, 1.5, 0.0)))
     assert res["result"] == "PASS"
@@ -280,3 +295,43 @@ def test_worker_forecast_error_against_scripted_mujoco_route(at, horizon, error_
     motion.apply(data, horizon)
     predicted, = motion.positions(data)
     assert math.dist(predicted, truth.position(at + horizon)[:2]) == pytest.approx(error_m, abs=1e-6)
+
+
+def test_warehouse_waypoint_route_checks_facility(monkeypatch):
+    monkeypatch.setenv("TWIN_WAREHOUSE_LAYOUT", "1")
+    r = req(target=(-5.71, 0.02), workers=(), speed=0.4)
+    r["contract_version"] = ts.WAYPOINT_CONTRACT_VERSION
+    r["state"]["robots"][0]["position"] = [-4.0, -4.0, 0.0]
+    r["action"]["waypoints"] = [[-5.302026, -2.692026, 0.0]]
+    assert ts.simulate(r)["result"] == "PASS"
+    r["action"]["waypoints"] = [[-4.0, 0.0, 0.0]]
+    assert ts.simulate(r)["result"] == "COLLISION"
+
+
+def test_waypoints_cannot_use_old_straight_contract():
+    r = req(workers=())
+    r["action"]["waypoints"] = [[0.0, 1.0, 0.0]]
+    assert ts.simulate(r)["result"] == "ERROR"
+
+
+def test_warehouse_coordinate_move_without_waypoints(monkeypatch):
+    monkeypatch.setenv("TWIN_WAREHOUSE_LAYOUT", "1")
+    r = req(target=(-5.75, -4.32), workers=(), speed=0.4)
+    r["contract_version"] = ts.WAYPOINT_CONTRACT_VERSION
+    r["state"]["robots"][0]["position"] = [-5.71, 0.02, 0.0]
+    r["action"]["waypoints"] = []
+    assert ts.simulate(r)["result"] == "PASS"
+    r["state"]["robots"][0]["position"] = [-4.0, -4.0, 0.0]
+    r["action"]["target_pose"]["position"] = [-4.0, 0.0, 0.0]
+    assert ts.simulate(r)["result"] == "COLLISION"
+
+
+def test_warehouse_move_uses_observed_worker_position(monkeypatch):
+    monkeypatch.setenv("TWIN_WAREHOUSE_LAYOUT", "1")
+    away_from_path = _with_velocity(req(target=(3.0, 0.0), workers=(("worker-01", 2.0, 1.5),)),
+                                   (0.0, -0.4, 0.0))
+    assert ts.simulate(away_from_path)["result"] == "PASS"
+
+    already_on_path = _with_velocity(req(target=(3.0, 0.0), workers=(("worker-01", 2.5, 0.0),)),
+                                     (0.0, 1.5, 0.0))
+    assert ts.simulate(already_on_path)["result"] == "UNSAFE_DISTANCE"

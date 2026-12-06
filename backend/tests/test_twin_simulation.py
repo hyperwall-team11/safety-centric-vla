@@ -389,7 +389,7 @@ def test_straight_trajectory_to_target_is_simulated(client, sim):
 
 
 @pytest.mark.parametrize("stored_trajectory, reason", [
-    # 트윈·CTL 어댑터는 직선으로 움직이므로 경유점을 지나는 경로는 검증할 수 없다
+    # 경유점 추종을 지원하지 않는 어댑터는 차단한다
     ([*straight()[:1], {"position": {"x": 1.0, "y": 0.5, "z": 0.0}}, straight()[1]], "경유점"),
     # 제안 등록 검증(VLA 출력 검증)을 거치지 않은 저장 상태도 사전 시뮬레이션에서 다시 막는다
     (straight({"x": 2.5, "y": 1.0, "z": 0.0}), "trajectory 끝점"),
@@ -402,6 +402,15 @@ def test_trajectory_different_from_simulated_path_is_blocked(client, sim, stored
     assert sim.payloads == []
     rule = collision_rule(log)
     assert not rule.passed and reason in rule.reason
+
+
+def test_warehouse_amr_waypoints_use_the_waypoint_contract(client, sim):
+    store.robots["robot-01"].control_adapter = "amr_adapter"
+    points = [*straight()[:1], {"position": {"x": 1.0, "y": 0.5, "z": 0.0}}, straight()[1]]
+    status, _ = evaluate(client, propose(client, trajectory=points))
+    assert status == "APPROVED"
+    assert sim.payloads[-1]["contract_version"] == "backend-ctl/0.3"
+    assert sim.payloads[-1]["action"]["waypoints"] == [[1.0, 0.5, 0.0]]
 
 
 def approved(client, sim):
@@ -536,3 +545,34 @@ def test_http_client_timeout_non_2xx_and_refused_raise(server):
         HttpTwinSimulator(url(server)).simulate({"snapshot_id": "snap-1"})
     with pytest.raises(TwinSimulationError, match="연결 실패"):
         HttpTwinSimulator("http://127.0.0.1:9/twin/simulate", timeout_s=0.2).simulate({})
+
+
+@pytest.mark.parametrize(("x", "covered", "expected"), [(2.1, True, "APPROVED"), (2.1, False, "REJECTED"), (4.0, True, "REJECTED")])
+def test_amr_coordinate_move_requires_observed_zone(client, sim, monkeypatch, x, covered, expected):
+    monkeypatch.setenv("BACKEND_PERCEPTION_SAFETY_ENABLED", "1")
+    store.rules.clear()
+    seed_rules()
+    store.robots["robot-01"].control_adapter = "amr_adapter"
+    put_workers(client, [])
+    if covered:
+        r = client.put("/sensors/camera-1", json={
+            "sensor_id": "camera-1", "sensor_type": "CCTV", "source_uri": "rtsp://camera",
+            "frame_id": "camera", "pose": WORLD_POSE, "status": "ONLINE",
+            "mounted_robot_id": None,
+            "covered_zone_ids": ["A구역"], "last_frame_at": datetime.now(timezone.utc).isoformat(),
+            "calibrated": True,
+        })
+        assert r.status_code == 200, r.text
+    task = client.post("/task-orders/from-natural-language", json={
+        "instruction": f"robot-01 로봇을 좌표 ({x}, 1.0)로 이동해", "frame_id": "world",
+    })
+    assert task.status_code == 201, task.text
+    proposal = client.post(f"/task-orders/{task.json()['task_id']}/action-proposals", json={})
+    assert proposal.status_code == 201, proposal.text
+    status, log = evaluate(client, proposal.json()["proposal_id"])
+    assert status == expected, [(r.rule_id, r.reason) for r in log.rule_results if not r.passed]
+    if expected == "APPROVED":
+        assert sim.payloads[-1]["contract_version"] == "backend-ctl/0.3"
+        assert sim.payloads[-1]["action"]["waypoints"] == []
+    else:
+        assert not sim.payloads
