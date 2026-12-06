@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { Link, useLocation } from "react-router-dom";
 import { ApiError, NetworkError, api } from "../api/client";
+import { trajectoryPoints, type Point } from "../api/explain";
 import { explainTaskError, type TaskErrorView } from "../api/taskError";
 import type { TaskOrderPreview } from "../api/types";
 import { usePolling } from "../hooks/usePolling";
@@ -40,10 +41,12 @@ async function waitForWarehouseObservation() {
 type MapDraft = { mapInstruction?: unknown; mapFrame?: unknown; mapRoute?: { x: number; y: number }[] };
 type MovePlan = { frame: string; speed: number; route: { x: number; y: number }[] };
 
-export function SiteWork({ embedded = false, prefill, planMove }: {
+export function SiteWork({ embedded = false, prefill, planMove, onPatrolRoute, defaultRobotId }: {
   embedded?: boolean;
   prefill?: MapDraft;
   planMove?: (preview: TaskOrderPreview) => MovePlan;
+  onPatrolRoute?: (route: Point[] | undefined) => void;
+  defaultRobotId?: string;
 } = {}) {
   const location = useLocation();
   const mapDraft = embedded ? prefill : location.state as MapDraft | null;
@@ -88,6 +91,9 @@ export function SiteWork({ embedded = false, prefill, planMove }: {
   useEffect(() => { refreshTask(); refreshProposals(); refreshLogs(); }, [taskId, refreshTask, refreshProposals, refreshLogs]);
   const proposal = [...(proposals.data ?? [])].sort((a, b) => b.proposed_at.localeCompare(a.proposed_at))[0];
   const log = latestLog(logs.data, proposal?.proposal_id);
+  useEffect(() => {
+    onPatrolRoute?.(taskId && proposal?.model_name === "warehouse-patrol" ? trajectoryPoints(proposal) : undefined);
+  }, [onPatrolRoute, proposal, taskId]);
   const overlay = planOverlay(task.data, proposal, log);
   const presetRobot = robots.data?.find((robot) => robot.status === "IDLE") ?? robots.data?.[0];
   const navigableZones = (zones.data ?? []).filter((zone) =>
@@ -128,6 +134,8 @@ export function SiteWork({ embedded = false, prefill, planMove }: {
     setError(undefined);
   };
   const destZone = preview?.destination.type === "ZONE" ? preview.destination.zone_id : undefined;
+  const targetRobotId = pickedRobot ?? defaultRobotId;
+  const isPatrol = destZone === "서쪽통로-순찰" && instruction.includes("순찰");
 
   const run = async (fn: () => Promise<unknown>, taskParsing = false) => {
     setBusy(true);
@@ -191,7 +199,7 @@ export function SiteWork({ embedded = false, prefill, planMove }: {
           </ol>
         </header>}
 
-        <form className="command-bar" onSubmit={(e) => { e.preventDefault(); if (instruction.trim()) run(async () => setPreview(await api.previewTask(instruction, draftFrame)), true); }}>
+        <form className="command-bar" onSubmit={(e) => { e.preventDefault(); if (instruction.trim()) run(async () => setPreview(await api.previewTask(instruction, draftFrame ?? (embedded ? "world" : undefined), targetRobotId)), true); }}>
           <input value={instruction} disabled={Boolean(taskId)} onChange={(e) => { setInstruction(e.target.value); setDraftFrame(undefined); setPreview(undefined); }}
                  placeholder={embedded ? '예: amr-01 로봇을 "서쪽통로-정차지"로 이동해' : "지도에서 로봇과 구역을 누르거나, 예: robot-01 로봇을 A구역으로 이동해"} aria-label="자연어 명령" />
           {taskId
@@ -224,22 +232,22 @@ export function SiteWork({ embedded = false, prefill, planMove }: {
             <h3>해석 결과</h3>
             <dl className="chips">
               <div><dt>로봇</dt><dd>{preview.target_robot_id}</dd></div>
-              <div><dt>행동</dt><dd>{preview.action_type}</dd></div>
+              <div><dt>행동</dt><dd>{isPatrol ? "한 바퀴 순찰" : preview.action_type}</dd></div>
               <div><dt>목적지</dt><dd>{destination(preview)}</dd></div>
               {preview.target_object_id && <div><dt>대상 물체</dt><dd>{preview.target_object_id}</dd></div>}
             </dl>
             {!taskId && (
               <button className="primary" disabled={busy} onClick={() => run(async () => {
-                const plan = preview.action_type === "MOVE_TO" ? planMove?.(preview) : undefined;
-                const created = await api.createTask(instruction, plan?.frame ?? draftFrame);
+                const plan = preview.action_type === "MOVE_TO" && !isPatrol ? planMove?.(preview) : undefined;
+                const created = await api.createTask(instruction, plan?.frame ?? draftFrame ?? (embedded ? "world" : undefined), targetRobotId);
                 const mapRobot = robots.data?.find((robot) => robot.robot_id === created.target_robot_id);
-                if (plan) {
+                if (plan && plan.route.length > 2) {
                   await api.createMapMoveProposal(created, plan.frame, plan.speed, plan.route);
                 } else if (draftFrame && instruction === mapInstruction && mapDraft?.mapRoute) {
                   if (!mapRobot) throw new ApiError(409, "AMR 상태를 불러온 뒤 다시 시도하세요.");
                   await api.createMapMoveProposal(created, draftFrame, mapRobot.motion_limits.max_speed, mapDraft.mapRoute);
                 } else {
-                  await api.createProposal(created.task_id);
+                  await api.createProposal(created.task_id, plan?.speed);
                 }
                 setTaskId(created.task_id);
               })}>이대로 작업 만들고 안전 검증 받기</button>

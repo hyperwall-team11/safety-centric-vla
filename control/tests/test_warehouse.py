@@ -144,16 +144,31 @@ def test_warehouse_model_has_no_tiago_workcell():
 
 def test_fallen_worker_transitions_from_standing_to_horizontal_pose():
     from scenario import WorkerPoser
-    from warehouse import FALL_AT_S, FallenWorker
+    from warehouse import FALL_DURATION_S, FALL_STAND_BEFORE_FALL_S, FallenWorker
 
     worker = FallenWorker(speed=0.5)
     poser = WorkerPoser()
-    before, _ = worker.body_pose(poser, FALL_AT_S, worker.position(FALL_AT_S))
+    standing_at = 100.0
+    before, _ = worker.body_pose(poser, standing_at, worker.position(standing_at))
     before = before.copy()
-    after, _ = worker.body_pose(poser, FALL_AT_S + 1.0, worker.position(FALL_AT_S + 1.0))
+    assert not worker.has_fallen(standing_at + 100.0)
+    assert worker.trigger_fall(standing_at)
+    before_fall_at = standing_at + FALL_STAND_BEFORE_FALL_S - 0.1
+    waiting, _ = worker.body_pose(poser, before_fall_at, worker.position(before_fall_at))
+    after_fall_at = standing_at + FALL_STAND_BEFORE_FALL_S + FALL_DURATION_S
+    after, _ = worker.body_pose(poser, after_fall_at, worker.position(after_fall_at))
     assert np.ptp(before[:, 2]) > 1.0
+    assert np.ptp(waiting[:, 2]) > 1.0
+    assert not worker.has_fallen(before_fall_at)
     assert np.ptp(after[:, 0]) > 1.0
     assert np.max(after[:, 2]) < 0.55
+    assert worker.has_fallen(after_fall_at)
+    assert not worker.trigger_fall(after_fall_at)
+
+    early = FallenWorker(speed=0.5)
+    assert early.trigger_fall(0.0, delay=120.0)
+    assert not early.has_fallen(122.29)
+    assert early.has_fallen(122.3)
 
 
 def test_dock_amrs_move_independently_within_cctv_3_view():

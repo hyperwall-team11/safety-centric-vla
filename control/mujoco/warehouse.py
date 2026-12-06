@@ -26,7 +26,9 @@ DEMO_WORKERS = [
 ]
 FALL_WORKER_INDEX = 3
 FALL_POSITION = (0.7, 5.4)
-FALL_AT_S = 8.0
+FALL_WALK_START = (-1.25, 5.4)
+FALL_AFTER_READY_S = 120.0
+FALL_STAND_BEFORE_FALL_S = 1.5
 FALL_DURATION_S = 0.8
 FALL_ZONE = [(0.34, 4.75), (2.7, 4.75), (2.7, 6.03), (0.34, 6.03)]
 CROSS_X = 1.0
@@ -65,18 +67,38 @@ class CrossingWorker(WorkerScript):
 
 
 class FallenWorker(WorkerScript):
-    """후방 통로에서 걸음을 멈춘 뒤 쓰러지고 바닥에 계속 눕는다."""
+    """후방 통로를 걷고 멈춰 서 있다가, 시연 요청을 받으면 쓰러져 눕는다."""
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.fall_requested_at = None
+
+    def trigger_fall(self, sim_time, *, delay=0.0):
+        """시연이 준비된 뒤 예약한 시각에 한 번만 낙상을 시작한다."""
+        if self.fall_requested_at is not None:
+            return False
+        arrived_at = (FALL_POSITION[0] - FALL_WALK_START[0]) / self.speed
+        self.fall_requested_at = max(float(sim_time) + delay, arrived_at)
+        return True
+
+    def has_fallen(self, sim_time):
+        return (self.fall_requested_at is not None
+                and sim_time >= self.fall_requested_at + FALL_STAND_BEFORE_FALL_S + FALL_DURATION_S)
 
     def position(self, sim_time):
-        return min(FALL_POSITION[0], -1.25 + max(0.0, sim_time) * self.speed), FALL_POSITION[1], 0.0
+        x = min(FALL_POSITION[0], FALL_WALK_START[0] + max(0.0, sim_time) * self.speed)
+        return x, FALL_POSITION[1], 0.0
 
     def gait_state(self, sim_time):
-        distance = min(FALL_POSITION[0] + 1.25, self.speed * sim_time)
+        distance = min(FALL_POSITION[0] - FALL_WALK_START[0], self.speed * max(0.0, sim_time))
         return distance, float(self.position(sim_time)[0] >= FALL_POSITION[0])
 
     def body_pose(self, poser, sim_time, position):
         pos, quat = super().body_pose(poser, sim_time, position)
-        progress = max(0.0, min(1.0, (sim_time - FALL_AT_S) / FALL_DURATION_S))
+        fall_at = (None if self.fall_requested_at is None
+                   else self.fall_requested_at + FALL_STAND_BEFORE_FALL_S)
+        progress = (0.0 if fall_at is None else
+                    max(0.0, min(1.0, (sim_time - fall_at) / FALL_DURATION_S)))
         if progress == 0.0:
             return pos, quat
         angle = math.pi / 2 * (progress * progress * (3 - 2 * progress))

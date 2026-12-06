@@ -76,6 +76,7 @@ export default function WarehouseTwinView({ robots, hazards, fall, selectedRobot
   const pointerStart = useRef<{ id: number; x: number; y: number }>();
   const [target, setTarget] = useState<{ x: number; y: number }>();
   const [commandRobotId, setCommandRobotId] = useState<string>();
+  const [patrolRoute, setPatrolRoute] = useState<{ x: number; y: number }[]>();
   const [prefill, setPrefill] = useState<{ mapInstruction: string; mapFrame: string }>();
   const routeRobot = robots?.find((robot) => robot.robot_id === commandRobotId)
     ?? robots?.find((robot) => robot.robot_id === selectedRobotId)
@@ -255,9 +256,10 @@ export default function WarehouseTwinView({ robots, hazards, fall, selectedRobot
       marker.position.copy(simulatedPoint(x, y, z + .16));
       objects.add(marker);
     }
-    if (route) {
+    const visibleRoute = patrolRoute ?? route;
+    if (visibleRoute) {
       const line = new THREE.Line(
-        new THREE.BufferGeometry().setFromPoints(route.map(({ x, y }) => simulatedPoint(x, y, .17))),
+        new THREE.BufferGeometry().setFromPoints(visibleRoute.map(({ x, y }) => simulatedPoint(x, y, .17))),
         new THREE.LineBasicMaterial({ color: 0x174dd6, depthTest: false }),
       );
       line.renderOrder = 2;
@@ -266,7 +268,7 @@ export default function WarehouseTwinView({ robots, hazards, fall, selectedRobot
     if (goalX !== undefined && goalY !== undefined) addPin(objects, goalX, goalY, .35, 0x3156d8, .23);
     if (fallBox) addPin(objects, fallBox.x, fallBox.y, fallBox.z + .28, 0xf04454, .36);
     draw();
-  }, [cameraId, fallBox, hazards, now, observedObjects.data, robots, selectedRobotId, selectedZoneId, goalX, goalY, route, workers.data, zones.data]);
+  }, [cameraId, fallBox, hazards, now, observedObjects.data, robots, selectedRobotId, selectedZoneId, goalX, goalY, route, patrolRoute, workers.data, zones.data]);
 
   function pickDestination(event: PointerEvent<HTMLDivElement>) {
     const start = pointerStart.current;
@@ -338,9 +340,9 @@ export default function WarehouseTwinView({ robots, hazards, fall, selectedRobot
               </button>
             ) : route && <small>CCTV 관측 구역 밖은 경로 미리보기만 지원합니다.</small>}
           </>
-        ) : <span>지도에서 이동할 위치를 클릭하세요.</span>}
+        ) : <span>{patrolRoute ? "서쪽 통로 · 한 바퀴 순찰 경로" : "지도에서 이동할 위치를 클릭하세요."}</span>}
       </div>
-      <SiteWork embedded prefill={prefill} planMove={planMove} />
+      <SiteWork embedded prefill={prefill} planMove={planMove} onPatrolRoute={setPatrolRoute} />
       <div className="warehouse-twin-legend">
         <span>시설 지도</span><span>파랑 · 로봇</span><span>초록 · 관측 작업자</span><span>주황 · 관측 물체</span><span>빨강 · 위험</span>
       </div>

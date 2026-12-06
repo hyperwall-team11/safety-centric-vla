@@ -100,7 +100,9 @@ from .safety import (
 )
 from .state_stream import state_broadcaster
 from .store import StoreUnavailableError, store
-from .task_parser import TaskParseError, parse_task_order, parse_task_order_preview
+from .task_interpreter import task_interpreter_from_environment
+from .warehouse_patrol import PATROL_ZONE_ID, is_patrol_task, patrol_preview, plan_patrol
+from .task_parser import TaskParseError, parse_task_order_preview
 from .task_executor import TaskExecutionPlanningError, plan_next_task_action
 from .twin_simulation import (
     COLLISION_RULE_ID,
@@ -148,6 +150,7 @@ app.mount(
     name="console-assets",
 )
 planner = action_planner_from_environment()
+task_interpreter = task_interpreter_from_environment()
 twin_simulator: TwinSimulator = HttpTwinSimulator()
 ACTIVE_PROPOSAL_STATUSES = {
     ProposalStatus.PROPOSED,
@@ -989,6 +992,23 @@ def list_tasks(
         return tasks[offset : offset + limit]
 
 
+def interpret_task_request(request: NaturalLanguageTaskRequest) -> TaskOrderPreview:
+    with store.lock:
+        patrol = patrol_preview(request, store.robots, store.zones.get(PATROL_ZONE_ID))
+        if patrol is not None:
+            return patrol
+        robot_ids = tuple(sorted(store.robots))
+        zone_ids = tuple(sorted(
+            zone.zone_id for zone in store.zones.values() if "navigation_target" in zone.geometry
+        ))
+        movable_objects = tuple(sorted(
+            (obj.object_id, obj.object_type) for obj in store.objects.values() if obj.movable
+        ))
+    if task_interpreter is not None:
+        return task_interpreter.preview(request, robot_ids, zone_ids, movable_objects)
+    return parse_task_order_preview(request, list(robot_ids))
+
+
 @app.post(
     "/task-orders/preview",
     response_model=TaskOrderPreview,
@@ -1002,10 +1022,8 @@ def list_tasks(
 def preview_task_from_natural_language(
     request: NaturalLanguageTaskRequest,
 ) -> TaskOrderPreview:
-    with store.lock:
-        known_robot_ids = list(store.robots)
     try:
-        return parse_task_order_preview(request, known_robot_ids)
+        return interpret_task_request(request)
     except TaskParseError as exc:
         raise HTTPException(
             status_code=422,
@@ -1086,27 +1104,36 @@ def create_task_from_natural_language(
     command_received_at = utc_now()
     normalized_key = normalize_idempotency_key(idempotency_key)
     request_fingerprint = make_request_fingerprint(request)
-    with store.lock:
-        if normalized_key is not None:
-            replay = store.task_idempotency.get(normalized_key)
-            if replay is not None:
-                task_id, previous_fingerprint = replay
-                if previous_fingerprint != request_fingerprint:
-                    raise HTTPException(
-                        status_code=409,
-                        detail="같은 Idempotency-Key를 다른 요청 본문에 재사용할 수 없습니다.",
-                    )
-                existing = store.tasks.get(task_id)
-                if existing is not None:
-                    response.status_code = status.HTTP_200_OK
-                    response.headers["Location"] = f"/task-orders/{existing.task_id}"
-                    response.headers["Idempotency-Replayed"] = "true"
-                    return existing
+    def replay_task() -> TaskOrder | None:
+        replay = store.task_idempotency.get(normalized_key) if normalized_key is not None else None
+        if replay is None:
+            return None
+        task_id, previous_fingerprint = replay
+        if previous_fingerprint != request_fingerprint:
+            raise HTTPException(status_code=409, detail="같은 Idempotency-Key를 다른 요청 본문에 재사용할 수 없습니다.")
+        existing = store.tasks.get(task_id)
+        if existing is not None:
+            response.status_code = status.HTTP_200_OK
+            response.headers["Location"] = f"/task-orders/{existing.task_id}"
+            response.headers["Idempotency-Replayed"] = "true"
+        return existing
 
-        try:
-            task = parse_task_order(request, list(store.robots))
-        except TaskParseError as exc:
-            raise HTTPException(status_code=422, detail=str(exc)) from exc
+    with store.lock:
+        if (existing := replay_task()) is not None:
+            return existing
+    try:
+        preview = interpret_task_request(request)
+    except TaskParseError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    task = TaskOrder(
+        instruction=preview.instruction, target_robot_id=preview.target_robot_id,
+        target_object_id=preview.target_object_id, destination=preview.destination,
+    )
+    with store.lock:
+        if (existing := replay_task()) is not None:
+            return existing
+        if task.target_robot_id not in store.robots:
+            raise HTTPException(status_code=422, detail="해석한 로봇이 현재 등록되어 있지 않습니다.")
         store.tasks[task.task_id] = task
         store.task_received_at[task.task_id] = command_received_at
         if normalized_key is not None:
@@ -1228,7 +1255,9 @@ def generate_action_proposal(
 
     # VLA 추론이나 다음 단계 계획이 상태 갱신을 막지 않게 저장소 잠금 밖에서 실행한다.
     try:
-        if auto_plan:
+        if is_patrol_task(task_snapshot):
+            proposal = plan_patrol(task_snapshot, robot_snapshot, request, destination_zone_snapshot)
+        elif auto_plan:
             proposal = plan_next_task_action(
                 task_snapshot,
                 robot_snapshot,

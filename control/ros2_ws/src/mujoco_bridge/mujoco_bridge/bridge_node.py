@@ -641,13 +641,19 @@ class MujocoBridge(Node):
         # 렌더러가 읽을 정적 장면(scene.json·텍스처). 작업자 1은 브리지의 작업자 스크립트 위치 그대로 둔다
         workers_cfg = export_scene.WORKERS
         worker_scripts = None
+        self.fall_worker = None
+        self.fall_control_dir = None
+        self.fall_after_ready_s = 0.0
         if self.crossing_amr_id is not None:
             import warehouse
 
             workers_cfg = warehouse.DEMO_WORKERS
             i = warehouse.FALL_WORKER_INDEX
-            worker_scripts = {i: warehouse.FallenWorker(waypoints=workers_cfg[i]["waypoints"],
-                                                         speed=workers_cfg[i]["speed"])}
+            self.fall_worker = warehouse.FallenWorker(waypoints=workers_cfg[i]["waypoints"],
+                                                       speed=workers_cfg[i]["speed"])
+            self.fall_control_dir = Path(data_dir)
+            self.fall_after_ready_s = warehouse.FALL_AFTER_READY_S
+            worker_scripts = {i: self.fall_worker}
         meta, self.packer = export_scene.prepare(
             m, d, Path(data_dir), self.worker or False, workers_cfg=workers_cfg, worker_scripts=worker_scripts,
             live_moving_cameras=[s for s in self.threejs_sensors if self.scn.CAMERAS[s][2] != "world"],
@@ -691,6 +697,16 @@ class MujocoBridge(Node):
         self.front_estop_pub.publish(message)
 
     def _pack_threejs_frame(self):
+        if self.fall_worker is not None and self.fall_control_dir is not None:
+            request_path = self.fall_control_dir / "fall-auto.request"
+            if request_path.exists():
+                try:
+                    if self.fall_worker.trigger_fall(self.sim.time, delay=self.fall_after_ready_s):
+                        (self.fall_control_dir / "fall-auto.started").write_text(
+                            f"{self.fall_worker.fall_requested_at:.6f}", encoding="ascii")
+                    request_path.unlink(missing_ok=True)
+                except OSError as exc:
+                    self.get_logger().warning(f"낙상 시연 요청 파일 처리 실패: {exc}")
         frame, states = self.packer.pack(self.sim.model, self.sim.data, self.sim.time)
         if self.amr_frame_pose_pub is not None:
             from mujoco_bridge.threejs_live import stamp_parts
@@ -709,6 +725,11 @@ class MujocoBridge(Node):
             message.poses = [camera, base]
             self.amr_frame_pose_pub.publish(message)
         self.live.set_frame(frame, self.sim.time)
+        if (self.fall_worker is not None and self.fall_control_dir is not None
+                and self.fall_worker.has_fallen(self.sim.time)):
+            complete_path = self.fall_control_dir / "fall-auto.complete"
+            if not complete_path.exists():
+                complete_path.write_text(f"{self.sim.time:.6f}", encoding="ascii")
         # 추가 작업자(worker_2 이후 mocap) 실제 위치. 작업자 1의 /sim/worker_pose와 같은 형식
         if not hasattr(self, "extra_worker_pubs"):
             self.extra_worker_pubs = {i: self.create_publisher(PoseStamped, f"/sim/worker_pose_{i + 1}", 10)

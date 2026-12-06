@@ -95,6 +95,28 @@ class RecordingUrlopen:
 
 
 class OpenAIActionProviderTest(unittest.TestCase):
+    def test_interprets_unfamiliar_task_using_only_registered_entities(self):
+        normalized = 'amr-03 로봇이 box-pallet-17를 "amr-03-도착지"로 운반해'
+        transport = RecordingUrlopen({"instruction": normalized})
+        provider = OpenAIResponsesActionProvider("test-key", urlopen=transport)
+
+        result = provider.interpret_task(
+            "3번 AMR이 팔레트 17을 도착지로 옮겨 줘",
+            ("amr-01", "amr-03"),
+            ("amr-03-도착지",),
+            (("box-pallet-17", "팔레트"),),
+            "world",
+            "amr-03",
+        )
+
+        self.assertEqual(result, normalized)
+        payload = json.loads(transport.requests[0][0].data)
+        self.assertFalse(payload["store"])
+        context = json.loads(payload["input"])
+        self.assertEqual(context["objects"], [{"object_id": "box-pallet-17", "object_type": "팔레트"}])
+        self.assertEqual(context["selected_robot_id"], "amr-03")
+        self.assertIn("one direct Korean warehouse robot task", payload["instructions"])
+
     def test_calls_responses_api_with_strict_schema_and_returns_action(self):
         output = {
             "action_type": "MOVE_TO",
@@ -344,7 +366,7 @@ class OpenAIActionProviderTest(unittest.TestCase):
 
     def test_factory_rejects_unknown_provider(self):
         with patch.dict(os.environ, {"BACKEND_ACTION_PLANNER": "unknown"}, clear=True):
-            with self.assertRaisesRegex(RuntimeError, "rule-based 또는 openai"):
+            with self.assertRaisesRegex(RuntimeError, "rule-based, openai 또는 openai-with-fallback"):
                 action_planner_from_environment()
 
 

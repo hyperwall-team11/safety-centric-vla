@@ -91,11 +91,22 @@ for port in (int(os.environ["WAREHOUSE_SCREEN_PORT"]), 8017, 8081, 8100, 8765):
             raise SystemExit(f"포트 {port}를 사용할 수 없습니다. {exc}") from exc
 PY
 
+backend_env=()
+backend_options=()
+if [[ -n "${WAREHOUSE_LLM_ENV:-}" ]]; then
+  test -r "$WAREHOUSE_LLM_ENV" || { echo "WAREHOUSE_LLM_ENV 파일을 읽을 수 없습니다." >&2; exit 1; }
+  backend_env+=( BACKEND_TASK_INTERPRETER=openai BACKEND_ACTION_PLANNER=openai-with-fallback )
+  backend_options+=( --env-file "$WAREHOUSE_LLM_ENV" )
+elif [[ -n "${OPENAI_API_KEY:-}" ]]; then
+  # 키가 제공된 발표 환경에서는 자연어 해석과 행동 제안에 LLM을 연결한다.
+  backend_env+=( BACKEND_TASK_INTERPRETER=openai BACKEND_ACTION_PLANNER=openai-with-fallback )
+fi
+
 spawn twin env TWIN_WAREHOUSE_LAYOUT=1 "$PYTHON" "$CONTROL/mujoco/twin_simulate.py"
-spawn backend env BACKEND_STORE=memory BACKEND_CTL_ROS_ENABLED=1 BACKEND_CTL_RESULT_API="$BACKEND" \
+spawn backend env "${backend_env[@]}" BACKEND_STORE=memory BACKEND_CTL_ROS_ENABLED=1 BACKEND_CTL_RESULT_API="$BACKEND" \
   BACKEND_PERCEPTION_SAFETY_ENABLED=1 BACKEND_TWIN_SIMULATION_ENABLED=1 \
   BACKEND_TWIN_SIMULATE_TIMEOUT_SECONDS="${BACKEND_TWIN_SIMULATE_TIMEOUT_SECONDS:-5}" \
-  "$PYTHON" -m uvicorn app.main:app --app-dir "$ROOT/backend" --host 127.0.0.1 --port 8017
+  "$PYTHON" -m uvicorn app.main:app --app-dir "$ROOT/backend" --host 127.0.0.1 --port 8017 "${backend_options[@]}"
 wait_until "$latest_pid" backend 35 http_ready "$BACKEND/health"
 "$PYTHON" "$DEMO" register --directory "$LOG"
 camera_zones=()
@@ -127,7 +138,7 @@ spawn detector "${CV_ENV[@]}" "$PYTHON" "$ROOT/mujoco-demo/ros_camera_detect.py"
   --camera-zone cctv_2=횡단진입구역 --camera-zone cctv_2=검사스테이션 --camera-zone cctv_2=운반통로-관측구역 \
   --camera-zone cctv_3=amr-02-출발지 --camera-zone cctv_3=amr-02-도착지 \
   --camera-zone cctv_3=amr-03-출발지 --camera-zone cctv_3=amr-03-도착지 \
-  --camera-zone cctv_5=서쪽통로-정차지 --camera-zone cctv_5=서쪽통로-관측구역 \
+  --camera-zone cctv_5=서쪽통로-정차지 --camera-zone cctv_5=서쪽통로-관측구역 --camera-zone cctv_5=서쪽통로-순찰 \
   "${camera_zones[@]}" \
   --hazard-zone-id 횡단진입구역 --robot-id amr-01 --camera-calib "$LOG/calibration.json" \
   --output "$LOG/detections.jsonl" --preview-jpeg "$LOG/detection.jpg" --preview-topic /cctv_2/image_raw

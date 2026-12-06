@@ -73,6 +73,13 @@ def register(base, directory):
                         (*AMR.cell_dock[:2], 0.0))),
     ):
         request(base, path, payload)
+    patrol = zone("서쪽통로-순찰", "WORK", [(-5.95, -4.6), (-5.55, -4.6),
+                                             (-5.55, -4.3), (-5.95, -4.3)], (-5.75, -4.5, 0.0))
+    patrol["geometry"]["patrol_corners"] = [
+        {"x": -5.75, "y": -3.36, "z": 0}, {"x": -5.20, "y": -3.36, "z": 0},
+        {"x": -5.20, "y": -4.50, "z": 0},
+    ]
+    request(base, "/zones", patrol)
     for amr in WAREHOUSE_AMRS[1:]:
         for suffix, (x, y, _) in (("출발지", amr.warehouse_dock), ("도착지", amr.cell_dock)):
             points = [(x - 0.5, y - 0.5), (x + 0.5, y - 0.5),
@@ -229,8 +236,10 @@ def fresh_backend_safety_inputs(base, max_age_seconds=1.5):
 def make_handler(args, telemetry):
     command_lock = threading.Lock()
     fall_lock = threading.Lock()
+    fall_auto_lock = threading.Lock()
     fall = FallInspection(args.directory, args.backend, args.video)
     first_detection_at = None
+    fall_auto_scheduled = False
 
     class Handler(BaseHTTPRequestHandler):
         def send_content(self, body, content_type, status=200):
@@ -245,7 +254,7 @@ def make_handler(args, telemetry):
             self.send_content(json.dumps(data, ensure_ascii=False).encode(), "application/json", status)
 
         def do_GET(self):
-            nonlocal first_detection_at
+            nonlocal first_detection_at, fall_auto_scheduled
             path = self.path.split("?", 1)[0]
             if path == "/":
                 return self.send_content((HERE / "warehouse_demo.html").read_bytes(), "text/html; charset=utf-8")
@@ -288,6 +297,17 @@ def make_handler(args, telemetry):
                                   all(any(camera["sensor_id"] == sensor and camera["last_frame_at"] is not None
                                           and time.time() - camera["last_frame_at"] < 2 for camera in camera_state)
                                       for sensor in ("cctv_1", "cctv_2", "cctv_3", "cctv_4", "cctv_5", "amr_camera")))
+                control_dir = args.directory / "data"
+                request_path = control_dir / "fall-auto.request"
+                with fall_auto_lock:
+                    if state["ready"] and not fall_auto_scheduled:
+                        request_path.write_text("ready", encoding="ascii")
+                        fall_auto_scheduled = True
+                state["fall_scene"] = (
+                    "FALLEN" if (control_dir / "fall-auto.complete").exists()
+                    else "SCHEDULED" if (control_dir / "fall-auto.started").exists() or request_path.exists()
+                    else "WAITING"
+                )
                 if first_detection_at is None:
                     first_detection_at = next((r["processed_at_utc"] for r in records if r.get("people")), None)
                 state["first_detection_at"] = first_detection_at
