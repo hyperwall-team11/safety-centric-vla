@@ -133,6 +133,12 @@ export function Dashboard() {
       </div>
 
       <div className="dashboard-grid">
+        <Panel title="현장 CCTV" className="dashboard-cameras" action={<Link to="/site">영상 크게 보기</Link>}>
+          <CctvView layout="featured" />
+          <button type="button" className="compact-button" aria-expanded={showAmrDetection}
+                  onClick={() => setShowAmrDetection((shown) => !shown)}>AMR 전방 작업자 감지</button>
+          {showAmrDetection && <AmrCameraDetection />}
+        </Panel>
         <Panel title="현장 지도" className="dashboard-stage" action={
           <div className="map-mode" aria-label="지도 보기">
             <button type="button" aria-pressed={mapMode === "3d"} onClick={() => setMapMode("3d")}>3D</button>
@@ -195,12 +201,6 @@ export function Dashboard() {
             )}
           {queue.length > 0 && queueError && <p className="error">일부 조치 목록을 불러오지 못했습니다.</p>}
           {actionError && <p className="error">{actionError}</p>}
-        </Panel>
-        <Panel title="현장 CCTV" className="dashboard-cameras" action={<Link to="/site">영상 크게 보기</Link>}>
-          <CctvView />
-          <button type="button" className="compact-button" aria-expanded={showAmrDetection}
-                  onClick={() => setShowAmrDetection((shown) => !shown)}>AMR 전방 작업자 감지</button>
-          {showAmrDetection && <AmrCameraDetection />}
         </Panel>
       </div>
 

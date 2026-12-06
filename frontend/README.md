@@ -9,7 +9,7 @@ npm run dev          # http://localhost:5173, /api → http://127.0.0.1:8000 프
 npm run build        # 타입 검사 + 빌드
 ```
 
-창고 CCTV 영상은 `control`에서 `pixi run cctv-stream`을 실행하면 현장 화면에 나옵니다. [창고 시연 사전 준비](../docs/warehouse-presentation.md)를 먼저 완료하세요. 프론트는 `/cctv/cameras`에 등록된 카메라를 전부 표시하며 최신 프레임을 1초마다 확인합니다. 개발 서버는 `/cctv`를 `127.0.0.1:8081`로 프록시합니다. CCTV 서버 주소가 다르면 `VITE_CCTV_URL`을 지정하세요. 창고 Backend와 함께 보려면 `VITE_BACKEND_URL=http://127.0.0.1:8017 npm run dev`를 실행하세요.
+창고 CCTV 영상은 `control`에서 `pixi run cctv-stream`을 실행하면 현장 화면에 나옵니다. [창고 시연 사전 준비](../docs/warehouse-presentation.md)를 먼저 완료하세요. 프론트는 `/cctv/cameras`에 등록된 카메라를 전부 표시합니다. 선택한 카메라 한 대(기본은 목록의 첫 카메라)는 `/cctv/stream/<sensor_id>` MJPEG 연속 영상으로, 나머지는 최신 프레임을 1초마다 확인합니다. 다른 카메라 타일을 클릭하면 그 카메라가 연속 영상으로 바뀝니다. 연속 영상 연결이 실패하면 그 카메라도 1초 조회로 돌아갑니다. 여러 대를 연속 영상으로 열면 브라우저의 동시 연결(호스트당 6개)을 모두 쓸 수 있어 한 대만 엽니다. 개발 서버는 `/cctv`를 `127.0.0.1:8081`로 프록시합니다. CCTV 서버 주소가 다르면 `VITE_CCTV_URL`을 지정하세요. 창고 Backend와 함께 보려면 `VITE_BACKEND_URL=http://127.0.0.1:8017 npm run dev`를 실행하세요.
 
 현장 지도는 Backend의 Robot·Zone·Worker(온톨로지 상태) 위에, 같은 노드의 `GET /cctv/scene`으로 받은 **시뮬레이션 정답** 레이어(작업대, 주변 설비, CCTV 위치·시야, 로봇 실제 위치, 작업자 전원)를 겹쳐 그립니다. 범례의 체크박스로 끌 수 있고, Backend에 없는 구역은 "(미등록)" 점선으로 표시하고, 좌표계(`frame_id`)가 시뮬레이션(`world`)과 다른 항목은 비교하지 않고 범례에 한 줄로 알립니다. 지도 범위는 표시할 대상에 맞춰 자동으로 정합니다.
 

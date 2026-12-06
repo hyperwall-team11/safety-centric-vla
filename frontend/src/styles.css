@@ -432,9 +432,9 @@ tbody tr.selected { background: rgba(0, 113, 227, .07); box-shadow: inset 3px 0 
 
 .dashboard-grid {
   display: grid;
-  grid-template-columns: minmax(216px, .85fr) minmax(0, 2.3fr) minmax(255px, 1fr);
+  grid-template-columns: minmax(216px, .85fr) minmax(0, 2.1fr) minmax(320px, 1.2fr);
   grid-template-rows: auto 1fr;
-  grid-template-areas: "robots map cameras" "queue map cameras";
+  grid-template-areas: "robots cameras map" "queue cameras map";
   gap: 12px;
 }
 .dashboard-details { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
@@ -498,16 +498,23 @@ tbody tr.selected { background: rgba(0, 113, 227, .07); box-shadow: inset 3px 0 
 .dashboard-cameras .cctv-dot { width: 5px; height: 5px; flex: 0 0 5px; }
 .dashboard-cameras .cctv-empty { padding: 5px 5px 23px; font-size: 10px; }
 .dashboard-cameras .cctv-empty :is(.camera-reticle, small) { display: none; }
+/* 메인 CCTV: 연속 영상 한 대를 크게, 나머지는 아래 썸네일. 썸네일을 누르면 메인으로 바뀐다. */
+.cctv-featured { display: grid; gap: 6px; }
+.cctv-main .cctv-tile { border-radius: 10px; }
+.cctv-main .cctv-tile figcaption { padding: 6px 9px; font-size: 13px; }
+.cctv-thumbs { display: grid; grid-template-columns: repeat(auto-fill, minmax(96px, 1fr)); gap: 6px; }
+.cctv-thumbs .cctv-tile { cursor: pointer; }
+.cctv-thumbs .cctv-tile:hover { outline: 2px solid #3788ee; outline-offset: -2px; }
 
 @media (max-width: 1050px) {
   .dashboard-grid {
-    grid-template-columns: minmax(0, 1fr) minmax(238px, .55fr);
-    grid-template-areas: "map cameras" "robots queue";
+    grid-template-columns: minmax(0, 1fr) minmax(280px, .7fr);
+    grid-template-areas: "cameras map" "robots queue";
     grid-template-rows: auto;
   }
 }
 @media (max-width: 640px) {
-  .dashboard-grid { grid-template-columns: minmax(0, 1fr); grid-template-areas: "map" "queue" "robots" "cameras"; }
+  .dashboard-grid { grid-template-columns: minmax(0, 1fr); grid-template-areas: "cameras" "map" "queue" "robots"; }
   .dashboard-details { grid-template-columns: minmax(0, 1fr); }
   .dashboard-page .stats { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; }
   .dashboard-page .stat { min-height: 72px; }
