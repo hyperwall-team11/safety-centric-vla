@@ -8,6 +8,7 @@ from typing import Any
 from .models import (
     ActionProposal,
     ActionType,
+    CoordinateDestination,
     HazardEvent,
     HazardSeverity,
     HazardStatus,
@@ -25,6 +26,8 @@ from .models import (
     Zone,
     ZoneType,
 )
+
+from .observation_fusion import position_is_in_zone
 
 
 # docs/ontology-schema-v1.1.md §5: 속도 상한 및 KEEP_OUT 경로 교차 금지.
@@ -260,6 +263,7 @@ def evaluate_proposal(
         (zone for zone in zones if zone.zone_id == destination_zone_id),
         None,
     )
+    coordinate_zones: list[Zone] = []
     estop_requested = False
     target = proposal.parameters.get("target_pose") or {}
     # RESUME has no movement target. The held task supplies the coverage and distance policy.
@@ -268,6 +272,36 @@ def evaluate_proposal(
         if proposal.action_type == ActionType.RESUME or target.get("zone_id") == destination_zone_id
         else None
     )
+    if isinstance(task.destination, CoordinateDestination) and robot.control_adapter == "amr_adapter":
+        point = task.destination.position
+        coordinate_zones = [
+            zone for zone in zones
+            if position_is_in_zone(frame_id=task.destination.frame_id, x=point.x, y=point.y, zone=zone)
+        ]
+        # A keep-out zone always takes precedence over a broader observation area.
+        target_zone = min(coordinate_zones, key=lambda zone: (
+            zone.zone_type != ZoneType.KEEP_OUT,
+            -zone.minimum_safety_distance, -zone.estop_distance,
+            not evaluate_observation_gap(zone.zone_id, sensors or [], now).passed,
+            zone.zone_id,
+        ), default=None)
+        destination_zone = target_zone
+        destination_zone_id = target_zone.zone_id if target_zone else None
+        if proposal.action_type == ActionType.MOVE_TO and (
+            target_zone is None or target_zone.zone_type == ZoneType.KEEP_OUT
+        ):
+            results.append(RuleResult(
+                rule_id="precondition-coordinate-zone", passed=False,
+                reason="이동 좌표가 허용된 관측 구역 안에 있어야 합니다.",
+            ))
+        if proposal.action_type == ActionType.MOVE_TO and not {
+            RuleType.OBSERVATION_GAP, RuleType.SAFETY_DISTANCE,
+        }.issubset({rule.rule_type for rule in rules if rule.enabled
+                    and rule.target_robot_type in ("ALL", robot.robot_type)}):
+            results.append(RuleResult(
+                rule_id="precondition-coordinate-perception", passed=False,
+                reason="좌표 이동에는 CCTV 관측 및 작업자 안전거리 검사가 필요합니다.",
+            ))
     for rule in rules:
         if not rule.enabled:
             continue
@@ -275,8 +309,8 @@ def evaluate_proposal(
             continue
         if rule.rule_type == RuleType.SPEED:
             speed_caps = [DEFAULT_SPEED_LIMIT, robot.motion_limits.max_speed]
-            if destination_zone is not None and destination_zone.max_speed is not None:
-                speed_caps.append(destination_zone.max_speed)
+            speed_zones = coordinate_zones or ([destination_zone] if destination_zone is not None else [])
+            speed_caps.extend(zone.max_speed for zone in speed_zones if zone.max_speed is not None)
             allowed_speed = min(speed_caps)
             passed = proposal.speed_limit <= allowed_speed
             results.append(
@@ -300,7 +334,8 @@ def evaluate_proposal(
                     robot.robot_id in hazard.related_robot_ids
                     or (
                         destination_zone_id is not None
-                        and hazard.zone_id == destination_zone_id
+                        and (hazard.zone_id == destination_zone_id
+                             or any(zone.zone_id == hazard.zone_id for zone in coordinate_zones))
                     )
                 )
             ]

@@ -19,11 +19,14 @@ from rclpy.node import Node
 from std_msgs.msg import String
 from safety_control.interfaces import ESTOP_QOS, ESTOP_TOPIC, state_topic
 
-from warehouse import AMR, CROSSING_ENTRY, WALK_END_Y
+from warehouse import AMR, CROSSING_ENTRY, WALK_END_Y, WAREHOUSE_AMRS
 from warehouse_fall import FALL_ZONE, FALL_ZONE_ID, FallInspection
 
 CROSSING = "횡단진입구역"
 DESTINATION = "검사스테이션"
+WEST_AISLE = "서쪽통로-정차지"
+WEST_AISLE_COVERAGE = "서쪽통로-관측구역"
+TRANSPORT_AISLE_COVERAGE = "운반통로-관측구역"
 HERE = Path(__file__).resolve().parent
 
 
@@ -49,34 +52,61 @@ def zone(zone_id, kind, points, target=None):
             "minimum_safety_distance": 0.8, "estop_distance": 0.6}
 
 
-def register(base):
-    x, y, _ = AMR.warehouse_dock
-    for path, payload in (
-        ("/robots", {"robot_id": AMR.robot_id, "robot_type": "MOBILE", "control_adapter": "amr_adapter",
+def register(base, directory):
+    for amr in WAREHOUSE_AMRS:
+        x, y, _ = amr.warehouse_dock
+        request(base, "/robots", {"robot_id": amr.robot_id, "robot_type": "MOBILE", "control_adapter": "amr_adapter",
                      "status": "IDLE", "pose": {"frame_id": "world", "position": {"x": x, "y": y, "z": 0}},
                      "velocity": {"x": 0, "y": 0, "z": 0},
-                     "motion_limits": {"max_speed": 0.4, "max_acceleration": 0.5}}),
+                     "motion_limits": {"max_speed": 0.4, "max_acceleration": 0.5}})
+    for path, payload in (
         ("/zones", zone(CROSSING, "KEEP_OUT", CROSSING_ENTRY)),
         ("/zones", zone(FALL_ZONE_ID, "TRANSIT", FALL_ZONE)),
+        ("/zones", zone(WEST_AISLE, "WORK", [(-5.96, -0.23), (-5.46, -0.23),
+                                            (-5.46, 0.27), (-5.96, 0.27)], (-5.71, 0.02, 0.0))),
+        ("/zones", zone(WEST_AISLE_COVERAGE, "TRANSIT", [(-6.2, -4.6), (-5.45, -4.6),
+                                                         (-5.45, 0.4), (-6.2, 0.4)])),
+        ("/zones", zone(TRANSPORT_AISLE_COVERAGE, "TRANSIT", [(-5.45, -4.8), (3.5, -4.8),
+                                                              (3.5, -3.55), (-5.45, -3.55)])),
         ("/zones", zone("자재공급구역", "WORK", [(-4.8, -4.7), (-3.2, -4.7), (-3.2, -3.3), (-4.8, -3.3)])),
         ("/zones", zone(DESTINATION, "WORK", [(3.2, -4.7), (4.8, -4.7), (4.8, -3.3), (3.2, -3.3)],
                         (*AMR.cell_dock[:2], 0.0))),
     ):
         request(base, path, payload)
+    for amr in WAREHOUSE_AMRS[1:]:
+        for suffix, (x, y, _) in (("출발지", amr.warehouse_dock), ("도착지", amr.cell_dock)):
+            points = [(x - 0.5, y - 0.5), (x + 0.5, y - 0.5),
+                      (x + 0.5, y + 0.5), (x - 0.5, y + 0.5)]
+            request(base, "/zones", zone(f"{amr.robot_id}-{suffix}", "WORK", points, (x, y, 0.0)))
+
+    from warehouse_coverage import camera_coverage
+
+    facility = HERE.parent.parent / "frontend/src/assets/warehouseFacility.json"
+    bounds = json.loads(facility.read_text())["bounds"]
+    coverage = []
+    for index, (camera, (left, bottom, right, top)) in enumerate(camera_coverage(bounds)):
+        zone_id = f"cctv-coverage-{index:03d}"
+        ring = [(left, bottom), (right, bottom), (right, top), (left, top)]
+        request(base, "/zones", zone(zone_id, "TRANSIT", ring))
+        coverage.append(f"{camera}={zone_id}")
+    (directory / "camera-coverage.txt").write_text("\n".join(coverage) + "\n")
 
 
 def calibration(source, output):
     meta = json.loads(source.read_text())
     from camera_calib import ROTATION_CONVENTION, normalize_camera
 
-    camera = meta["cameras"]["cctv_2"]
-    entry = {"sensor_id": "cctv_2", "topic": "/cctv_2/image_raw", "width": camera["width"],
-             "height": camera["height"], "position_m": camera["pos"],
-             "rotation_cam_to_world": [camera["mat"][i:i + 3] for i in range(0, 9, 3)],
-             "rotation_convention": ROTATION_CONVENTION, "world_frame": "mujoco_z_up",
-             "fovy_deg": camera["fovy"], "ground_plane_z_m": 0.0}
-    normalize_camera(entry)
-    output.write_text(json.dumps({"version": 1, "cameras": [entry]}))
+    entries = []
+    for sensor_id in ("cctv_2", "cctv_3", "cctv_5"):
+        camera = meta["cameras"][sensor_id]
+        entry = {"sensor_id": sensor_id, "topic": f"/{sensor_id}/image_raw",
+                 "width": camera["width"], "height": camera["height"], "position_m": camera["pos"],
+                 "rotation_cam_to_world": [camera["mat"][i:i + 3] for i in range(0, 9, 3)],
+                 "rotation_convention": ROTATION_CONVENTION, "world_frame": "mujoco_z_up",
+                 "fovy_deg": camera["fovy"], "ground_plane_z_m": 0.0}
+        normalize_camera(entry)
+        entries.append(entry)
+    output.write_text(json.dumps({"version": 1, "cameras": entries}))
 
 
 class Telemetry(Node):
@@ -164,7 +194,9 @@ def detection_records(path):
     records = []
     for line in lines:
         try:
-            records.append(json.loads(line))
+            record = json.loads(line)
+            if record.get("sensor_id") == "cctv_2":
+                records.append(record)
         except json.JSONDecodeError:
             continue
     return records
@@ -347,7 +379,7 @@ def main():
     parser.add_argument("--port", type=int, default=os.environ.get("WAREHOUSE_SCREEN_PORT", "5181"))
     args = parser.parse_args()
     if args.mode == "register":
-        register(args.backend)
+        register(args.backend, args.directory)
     elif args.mode == "calibration":
         calibration(args.directory / "data/scene.json", args.directory / "calibration.json")
     else:

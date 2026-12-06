@@ -336,9 +336,10 @@ python mujoco/twin_simulate.py --request req.json          # 서버 없이 요�
 
 - 지원 범위: `MOVE_TO`와 `MANIPULATE`(#95, 아래 "로봇 팔")를 받습니다. 다른 `action_type`은 `ERROR`입니다.
 - 동작: 로봇을 현재 위치에서 `target_pose`까지 `speed_limit` 이하로, 실제 어댑터(`diff_drive_core`)와 같은 차동 구동 제어기(방향 오차 5° 초과 시 제자리 회전, 이내면 방향을 보정하며 전진, 도착 직전 감속. 실제 궤적은 직선에서 0.05 m 이내)로 굴리며 0.01 s마다 MuJoCo 접촉을 검사합니다. 작업자는 `velocity`가 없으면 스냅샷 위치에 멈춰 있다고 가정하고, 있으면 아래 "작업자 이동 예측"대로 움직입니다.
-- 실행 경로 계약: 사전 시뮬레이션은 CTL 어댑터가 실제로 낼 경로를 **같은 제어기로 적분해** 검증합니다(`twin_simulate.py`의 `DD_*` 상수는 `diff_drive_core`와 같아야 하며 테스트가 확인합니다). 경유점·회피 경로를 실행하는 어댑터는 실행 예정 궤적을 요청에 넣어 검증하도록 계약을 먼저 확장해야 합니다.
+- 실행 경로 계약: 사전 시뮬레이션은 CTL 어댑터가 실제로 낼 경로를 **같은 제어기로 적분해** 검증합니다(`twin_simulate.py`의 `DD_*` 상수는 `diff_drive_core`와 같아야 하며 테스트가 확인합니다). 창고 AMR의 경유점 경로는 제어 계약 0.3의 `action.waypoints`로 전송하며 고정 시설과 충돌하는지도 검사합니다.
 - `target_pose.position`의 z는 바닥 평면 이동만 지원하므로 `|z| <= PLANAR_Z_TOLERANCE_M`(0.05 m)여야 하며, 벗어나면 `ERROR`입니다.
-- `result` 우선순위: `COLLISION`(이동하는 로봇이 여유 반경 포함 작업자 캡슐이나 다른 로봇과 접촉) → `UNSAFE_DISTANCE`(몸 표면 사이 거리가 `UNSAFE_DISTANCE_M` 미만) → `GOAL_NOT_REACHED`(최대 구간 안에 목표 0.05 m 이내 미도달) → `PASS`.
+- `result` 우선순위: `COLLISION`(이동하는 로봇이 설비나 다른 로봇과 접촉) → `UNSAFE_DISTANCE`(작업자 여유 반경에 진입하거나 몸 표면 사이 거리가 `UNSAFE_DISTANCE_M` 미만) → `GOAL_NOT_REACHED`(경로 길이와 속도에 따라 산정한 구간 안에 목표 0.05 m 이내 미도달) → `PASS`.
+- `MOVE_TO`는 차동 구동 어댑터와 같은 마감 계산을 사용합니다. 거리 ÷ 속도에 최대 회전 시간을 더하고 두 배로 늘린 뒤 10초를 더합니다. 요청당 적분 예산을 초과하는 경로는 `ERROR`로 처리합니다.
 - `min_worker_distance_m`은 로봇과 작업자 **몸 표면 사이** 최소 거리입니다(CV 여유 반경 제외). 작업자가 없으면 `null`, 접촉이 없으면 `first_contact_at_s`가 `null`입니다. `snapshot_id`는 요청 값을 그대로 돌려줍니다.
 - `ERROR`(Fail-Closed): `contract_version` 불일치, `snapshot_id`·`snapshot_at` 누락, Worker 스냅샷 없음, 스냅샷이 오래됨(`snapshot_at - observed_at > 2 s`) 또는 `observed_at`이 0.5 s 넘게 미래, 대상 로봇 없음, `speed_limit <= 0`, `world`가 아닌 좌표계, 바닥 평면을 벗어난 `target_pose` z. `ERROR` 응답에는 원인 `detail`이 붙습니다. JSON이 아닌 본문은 HTTP 400입니다.
 - `robot_type`이 없는 로봇(계약 13.1 예시)은 가장 큰 반경의 형상으로 보수적으로 둡니다.
@@ -347,14 +348,14 @@ python mujoco/twin_simulate.py --request req.json          # 서버 없이 요�
 |---|---|---|
 | `SNAPSHOT_MAX_AGE_S` | 2.0 s | 스키마 v1.1 Sensor `last_frame_at` 2초 무수신 → `DEGRADED` |
 | `UNSAFE_DISTANCE_M` | 0.6 m | 스키마 v1.1 Zone `estop_distance` 기본값 |
-| `MAX_HORIZON_S` | 30 s | 시연 장면 크기 기준 |
+| `MANIPULATE_MAX_HORIZON_S` | 30 s | 팔 동작 계획 시간 제한 |
 | `WORKER_MAX_SPEED_MPS` | 2.0 m/s | 빠른 걸음(약 1.5 m/s) 이상은 측정 오류로 보고 `ERROR` |
 | `WORKER_MARGIN_GROWTH_MPS` | 0.10 m/s | 등속 예측 오차: 예측 1초마다 여유 반경 증가 |
 | `WORKER_MARGIN_MAX_M` | 1.0 m | 커진 여유 반경 상한(CV 여유 반경 포함) |
 
 위 값은 #50(ONT 판정 기준·시간 제한)이 확정되기 전의 **잠정값**입니다. 확정되면 상수를 바꿉니다. 요청 시간 제한과 시간 초과 처리는 Backend가 합니다(계약 13.2).
 
-**작업자 이동 예측 (#97)**: `state.workers.items[]`에 선택 필드 `velocity: [vx, vy, vz]`(m/s, `world`)가 있으면 작업자가 `observed_at`부터 등속으로 움직인다고 보고, 시뮬레이션 시각마다 작업자 위치를 옮깁니다(`MOVE_TO`·`MANIPULATE` 모두).
+**작업자 이동 예측 (#97)**: 창고 AMR의 `MOVE_TO`는 최신 관측 위치와 기본 여유 반경으로 판정합니다. 일반 트윈은 다음 예측을 사용합니다. `state.workers.items[]`에 선택 필드 `velocity: [vx, vy, vz]`(m/s, `world`)가 있으면 작업자가 `observed_at`부터 등속으로 움직인다고 보고, 시뮬레이션 시각마다 작업자 위치를 옮깁니다(`MOVE_TO`·`MANIPULATE` 모두).
 
 - 예측 시간 τ = (`snapshot_at` − `observed_at`) + 시뮬레이션 시각. 관측 뒤 흐른 시간만큼 이미 이동한 위치에서 시작합니다.
 - 등속 외삽은 방향 전환·정지를 모르므로 여유 반경을 `0.20 + 0.10·τ` m(상한 1.0 m)로 키웁니다. 접촉(`COLLISION`)에는 커진 반경을, `min_worker_distance_m`·`UNSAFE_DISTANCE`에는 예측 위치의 몸 표면 거리를 씁니다.
@@ -464,7 +465,7 @@ pixi run amr-cycle-demo   # 데모: 2대가 팔레트를 계속 나름 (검증 �
 - 장면은 `plant_scene.xml`을 바꾸지 않고 MjSpec으로 더합니다(`arms.build_plant_with_arms(extras=(amr.add_plant_amrs,))`). 브리지에서 `amrs:=true`일 때만 쓰며 `arms:=true`와 따로 켤 수 있습니다.
 
 **어댑터** (`robot_adapter/amr_core.py`, `amr_adapter_node.py`): TIAGo 어댑터(`DiffDriveCore`)의 규약과 `MOVE_TO` 제어기(제자리 회전 → 직진)를 그대로 씁니다. `robot_type`은 `MOBILE`, 상태에 `robot_model: "amr"`과 `holding_object_id`(실린 팔레트)를 더합니다.
-- `MOVE_TO`: 직선 이동. 속도 상한 `min(0.4 m/s, speed_limit)`(SR-01 기본값).
+- `MOVE_TO`: 속도 상한은 `min(0.4 m/s, speed_limit)`(SR-01 기본값)입니다. AMR 어댑터는 승인된 `trajectory`의 중간 경유점을 입력 순서대로 따라갑니다. 창고 서비스는 MuJoCo ②에서 모든 경유점 구간과 고정 시설 충돌을 확인한 후 해당 경로를 전달합니다.
 - `MANIPULATE` `PICK`(싣기): 빈 차체일 때만. 팔레트가 차체 앞 거치대 자리(0.15 m 안)에 없으면 브리지가 `INVALID`로 돌려줍니다.
 - `MANIPULATE` `PLACE`(내리기): 같은 `object_id`를 싣고 있을 때만. 내릴 위치가 차체 앞 거치대 자리가 아니면 `INVALID`.
 - E-Stop·HOLD·STOP: 차체에 0 속도를 계속 보내고, 이송 중이면 `CANCEL`을 보냅니다. 브리지는 팔레트를 이송 전 상태(싣기 취소 → 거치대, 내리기 취소 → 상판)로 되돌려 어댑터의 `holding_object_id`와 맞춥니다.
@@ -480,7 +481,7 @@ pixi run amr-cycle-demo   # 데모: 2대가 팔레트를 계속 나름 (검증 �
 
 한계:
 - 차체 이동과 팔레트 싣기·내리기는 운동학입니다(바퀴 마찰·미끄러짐·하중 없음). 브리지 장면에서 AMR·팔레트는 충돌하지 않는 mocap 바디라 TIAGo·작업자와 겹쳐도 밀지 않습니다. 접촉 판정은 사전 시뮬레이션이 합니다.
-- 경로는 직선 `MOVE_TO`만 따라가며 장애물 회피는 하지 않습니다.
+- 제어기는 전달받은 각 직선 구간을 따라가며 장애물을 피해 경로를 다시 계산하지 않습니다.
 
 ## 어댑터 동작 규칙
 

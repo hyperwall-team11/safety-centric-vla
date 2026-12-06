@@ -23,6 +23,7 @@ const LABELS: Record<string, string> = {
   "rule-safety-distance": "작업자 안전거리 (SR-03)",
   "rule-critical-hazard": "CRITICAL 위험 (SR-04)",
   "rule-observation-gap": "센서 관측 공백 (SR-06)",
+  "rule-collision": "사전 주행 검증",
 };
 
 export function explainRule(r: RuleResult): RuleExplain {
@@ -45,9 +46,18 @@ export function explainRule(r: RuleResult): RuleExplain {
       return { ...base, zoneIds: zone ? [zone] : [], hint: "지도에 표시된 금지구역을 지나지 않는 목적지로 다시 요청하세요." };
     }
     case "rule-safety-distance": {
+      if (r.reason.includes("Worker 스냅샷 누락")) {
+        return { ...base, hint: "최신 CCTV 작업자 관측이 필요합니다. 관측이 갱신된 뒤 다시 검증하세요." };
+      }
       const workers = [...r.reason.matchAll(/([\w-]+): [\d.]+m/g)].map((m) => m[1]);
       return { ...base, workerIds: workers, hint: "작업자가 안전거리 밖으로 벗어난 뒤 다시 검증하세요." };
     }
+    case "rule-collision":
+      if (/\bUNSAFE_DISTANCE\b/.test(r.reason)) {
+        return { ...base, label: "사전 주행 작업자 안전거리",
+          hint: "예상 경로가 작업자의 안전 여유 범위에 들어갑니다." };
+      }
+      return base;
     case "rule-critical-hazard":
       return { ...base, hint: "관련 CRITICAL 위험을 현장에서 확인하고 해제한 뒤 다시 검증하세요.", link: { to: "/hazards", label: "위험 보기" } };
     case "rule-observation-gap":

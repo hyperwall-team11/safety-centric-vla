@@ -177,7 +177,11 @@ class CameraDetector(Node):
         self.queue_age_ms = []
         self.backend = getattr(args, "backend", None)
         self.hazard = getattr(args, "hazard", None)
-        self.tracker = IntrusionTracker(topic.strip("/").split("/")[0] for topic in args.topic)
+        self.hazard_sensors = {
+            sensor_id for sensor_id, zone_ids in self.backend["coverage"].items()
+            if self.hazard is not None and self.hazard["zone_id"] in zone_ids
+        } if self.backend is not None else set()
+        self.tracker = IntrusionTracker(sorted(self.hazard_sensors))
         self.hazard_ids = []
         self.hazard_failures = 0
         self.file = self.output.open("w", encoding="utf-8")
@@ -249,7 +253,7 @@ class CameraDetector(Node):
             sensor_id = topic.strip("/").split("/")[0]
             received_at = frames_by_topic[topic]["last_received_at_utc"]
             last_frame_at = None if received_at is None else parse_utc(received_at)
-            yield sensor_id, sensor_payload(sensor_id, topic, camera, self.backend["covered_zone_ids"],
+            yield sensor_id, sensor_payload(sensor_id, topic, camera, self.backend["coverage"][sensor_id],
                                             last_frame_at, now, offline)
 
     def _publish_feed(self):
@@ -434,11 +438,11 @@ class CameraDetector(Node):
                 calibration = None
             if calibration is not None:
                 received_at = parse_utc(frame.received_at_utc)
-                if self.hazard is not None:
+                if stats.topic.strip("/").split("/")[0] in self.hazard_sensors:
                     record["hazard"] = self._report_hazard(
                         stats.topic, sensor_id, stamp, received_at, people, msg.width, msg.height
                     )
-                positions = (record["hazard"]["ground_positions"] if self.hazard is not None else
+                positions = (record["hazard"]["ground_positions"] if "hazard" in record else
                              workers_in_zone(people, msg.width, msg.height,
                                              self.backend["cameras"][stats.topic], None)[0])
                 self.fusion.update(stats.topic.strip("/").split("/")[0], received_at, positions)
@@ -449,7 +453,7 @@ class CameraDetector(Node):
                 self._publish_worker_snapshot()
             if self.preview_fusion is not None:
                 record["preview_fusion"] = self._preview_observations(stats, frame, people)
-            if self.args.preview_jpeg is not None and (self.preview_fusion is None or sensor_id == "amr_camera"):
+            if self.args.preview_jpeg is not None and stats.topic == self.args.preview_topic:
                 write_detection_preview(self.args.preview_jpeg, image, record)
             self.file.write(json.dumps(record, ensure_ascii=False) + "\n")
             for target in (stats, self):
@@ -531,6 +535,7 @@ def main():
     parser.add_argument("--save-misses-dir", type=Path,
                         help="save input frames with no WORKER detection as PNG for miss analysis")
     parser.add_argument("--max-saved-misses", type=int, default=300)
+    parser.add_argument("--preview-topic", help="camera topic to show in --preview-jpeg")
     parser.add_argument("--batch-cameras", action="store_true",
                         help="run the latest frame of every camera in one model call")
     parser.add_argument("--num-beams", type=int, default=3, help="Florence-2 beam search width")
@@ -538,6 +543,8 @@ def main():
                         help="send Sensor heartbeats and Worker snapshots to this backend (e.g. http://127.0.0.1:8000)")
     parser.add_argument("--covered-zone-id", action="append", default=[],
                         help="Zone the CCTVs cover (Sensor.covered_zone_ids); repeat for several zones")
+    parser.add_argument("--camera-zone", action="append", default=[], metavar="SENSOR=ZONE",
+                        help="declare zone coverage for one subscribed camera; repeat as needed")
     parser.add_argument("--hazard-zone-id", help="registered KEEP_OUT Zone to watch for HazardEvents")
     parser.add_argument("--robot-id", action="append", default=[],
                         help="robot blocked by the HazardEvent; repeat for several robots")
@@ -565,21 +572,31 @@ def main():
         value = getattr(args, name)
         if value is not None and (not math.isfinite(value) or value <= 0):
             parser.error(f"--{name.replace('_', '-')} must be positive and finite")
-    if (args.covered_zone_id or args.hazard_zone_id or args.robot_id) and not args.backend_url:
+    if (args.covered_zone_id or args.camera_zone or args.hazard_zone_id or args.robot_id) and not args.backend_url:
         parser.error("--covered-zone-id, --hazard-zone-id and --robot-id need --backend-url")
-    if args.backend_url and not args.covered_zone_id:
+    if args.backend_url and not (args.covered_zone_id or args.camera_zone):
         parser.error("--backend-url needs at least one --covered-zone-id")
     if bool(args.hazard_zone_id) != bool(args.robot_id):
         parser.error("--hazard-zone-id and --robot-id must be given together")
     if args.backend_url:
         client = BackendClient(args.backend_url, token=os.getenv("BACKEND_API_TOKEN"))
         zones = client.zones()
-        unknown = sorted(set(args.covered_zone_id) - {zone["zone_id"] for zone in zones})
+        coverage = {topic.strip("/").split("/")[0]: list(args.covered_zone_id) for topic in args.topic}
+        for entry in args.camera_zone:
+            sensor_id, separator, zone_id = entry.partition("=")
+            if not separator or sensor_id not in coverage or not zone_id:
+                parser.error("--camera-zone needs a subscribed SENSOR and a ZONE")
+            if zone_id not in coverage[sensor_id]:
+                coverage[sensor_id].append(zone_id)
+        unknown = sorted({zone for zone_ids in coverage.values() for zone in zone_ids}
+                         - {zone["zone_id"] for zone in zones})
         if unknown:
             parser.error(f"--covered-zone-id not registered in the backend: {', '.join(unknown)}")
-        args.backend = {"client": client, "zones": zones, "covered_zone_ids": args.covered_zone_id,
+        args.backend = {"client": client, "zones": zones, "coverage": coverage,
                         "cameras": fixed_cameras(args.topic, args.camera_calib, args.scene)}
     if args.hazard_zone_id:
+        if not any(args.hazard_zone_id in zone_ids for zone_ids in coverage.values()):
+            parser.error("--hazard-zone-id needs at least one camera covering that zone")
         args.hazard = {"client": client, "zone_id": args.hazard_zone_id, "robot_ids": args.robot_id,
                        "ring": keep_out_ring(client.zone(args.hazard_zone_id))}
     if args.preview_port is not None and (args.preview_jpeg is None or not 1 <= args.preview_port <= 65535):
@@ -589,8 +606,15 @@ def main():
         if args.backend_url or not fixed_topics or "/amr_camera/image_raw" not in args.topic or not args.camera_calib:
             parser.error("--amr-fusion-preview requires AMR + fixed CCTV topics and --camera-calib, without --backend-url")
         args.preview_cameras = fixed_cameras(fixed_topics, args.camera_calib)
-    if args.preview_jpeg is not None and len(args.topic) != 1 and not args.amr_fusion_preview:
-        parser.error("--preview-jpeg requires one camera topic")
+    if args.preview_topic is not None and (args.preview_jpeg is None or args.preview_topic not in args.topic):
+        parser.error("--preview-topic requires --preview-jpeg and a subscribed topic")
+    if args.preview_jpeg is not None and args.preview_topic is None:
+        if args.amr_fusion_preview:
+            args.preview_topic = "/amr_camera/image_raw"
+        elif len(args.topic) == 1:
+            args.preview_topic = args.topic[0]
+        else:
+            parser.error("--preview-jpeg with multiple cameras requires --preview-topic")
     if args.device == "cpu" and args.detector != "rtdetr":
         parser.error("CPU mode is supported by RT-DETR")
     if args.device == "cuda" and not torch.cuda.is_available():

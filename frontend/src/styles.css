@@ -587,6 +587,24 @@ tbody tr.selected { background: rgba(0, 113, 227, .07); box-shadow: inset 3px 0 
 
 .warehouse-twin-command { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; color: #465a76; font-size: 11px; }
 .warehouse-twin-command select { padding: 3px 6px; font-size: 11px; }
+.request-card-compact {
+  gap: 8px;
+  padding: 0;
+  background: transparent;
+  border-radius: 0;
+  box-shadow: none;
+}
+.request-card-compact .command-bar { flex-direction: row; gap: 6px; }
+.request-card-compact .command-bar input,
+.request-card-compact .command-bar button {
+  min-height: 34px;
+  padding: 4px 10px;
+  font-size: 13px;
+}
+.request-card-compact .command-bar button { white-space: nowrap; }
+.request-card-compact .request-block { padding-top: 8px; }
+.request-card-compact .request-block h3 { font-size: 14px; }
+
 #request { scroll-margin-top: 110px; }
 
 .amr-detection-frame { display: block; width: 100%; height: auto; border-radius: 8px; }

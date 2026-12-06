@@ -96,6 +96,18 @@ export const api = {
     post<TaskOrder>("/task-orders/from-natural-language", { instruction, frame_id }, { "Idempotency-Key": crypto.randomUUID() }),
   createProposal: (taskId: string, speedLimit?: number) =>
     post<ActionProposal>(`/task-orders/${taskId}/action-proposals`, speedLimit ? { speed_limit: speedLimit } : {}),
+  createMapMoveProposal: (task: TaskOrder, frame: string, speed: number, route: { x: number; y: number }[]) =>
+    post<ActionProposal>("/action-proposals", {
+      task_id: task.task_id,
+      robot_id: task.target_robot_id,
+      action_type: "MOVE_TO",
+      parameters: { target_pose: task.destination, speed_limit: speed },
+      trajectory: route.map(({ x, y }) => ({ frame_id: frame, position: { x, y, z: 0 } })),
+      frame_id: frame,
+      speed_limit: speed,
+      model_name: "warehouse-map",
+      model_version: "1",
+    }),
   evaluate: (proposalId: string) => post<ActionProposal>(`/action-proposals/${proposalId}/evaluate`),
   execute: (proposalId: string) => post<ActionProposal>(`/action-proposals/${proposalId}/execute`),
   resolveHazard: (hazardId: string) => post<HazardEvent>(`/hazards/${hazardId}/resolve`, { resolved_by: "OPERATOR" }),

@@ -1,9 +1,9 @@
 import { useEffect, useMemo, useRef, useState, type PointerEvent } from "react";
-import { Link } from "react-router-dom";
 import * as THREE from "three";
 import { OrbitControls } from "three/addons/controls/OrbitControls.js";
-import { api } from "../api/client";
-import type { HazardEvent, Robot } from "../api/types";
+import { api, ApiError } from "../api/client";
+import { SiteWork } from "./SiteWork";
+import type { HazardEvent, Robot, TaskOrderPreview } from "../api/types";
 import type { FallInspection } from "../components/FallWarning";
 import { usePolling } from "../hooks/usePolling";
 import { containsPoint, previewWarehouseRoute } from "./warehouseRoute";
@@ -76,6 +76,7 @@ export default function WarehouseTwinView({ robots, hazards, fall, selectedRobot
   const pointerStart = useRef<{ id: number; x: number; y: number }>();
   const [target, setTarget] = useState<{ x: number; y: number }>();
   const [commandRobotId, setCommandRobotId] = useState<string>();
+  const [prefill, setPrefill] = useState<{ mapInstruction: string; mapFrame: string }>();
   const routeRobot = robots?.find((robot) => robot.robot_id === commandRobotId)
     ?? robots?.find((robot) => robot.robot_id === selectedRobotId)
     ?? robots?.find((robot) => robot.status === "IDLE") ?? robots?.[0];
@@ -102,14 +103,37 @@ export default function WarehouseTwinView({ robots, hazards, fall, selectedRobot
     }),
   ], [closedZones]);
   const origin = routeRobot?.pose.frame_id === facility.frame_id ? routeRobot.pose.position : undefined;
+  const zoneAt = (point: { x: number; y: number }) => (zones.data ?? []).find((zone) =>
+    zone.frame_id === facility.frame_id && zone.zone_type !== "KEEP_OUT" && !closedZones.includes(zone)
+    && containsPoint(point, zoneRing(zone.geometry)));
+  const destinationZone = target ? zoneAt(target) : undefined;
+  const goalX = target?.x;
+  const goalY = target?.y;
   const route = useMemo(() => origin && target ? previewWarehouseRoute(origin, target, previewBounds, barriers) : undefined,
     [origin, target, barriers]);
-  const destinationZone = target ? (zones.data ?? []).find((zone) => zone.frame_id === facility.frame_id
-    && zone.zone_type !== "KEEP_OUT" && !closedZones.includes(zone)
-    && containsPoint(target, zoneRing(zone.geometry))) : undefined;
-  const navigationTarget = destinationZone?.geometry.navigation_target as { x?: number; y?: number } | undefined;
-  const directRegisteredRoute = origin && typeof navigationTarget?.x === "number" && typeof navigationTarget.y === "number"
-    && previewWarehouseRoute(origin, { x: navigationTarget.x, y: navigationTarget.y }, previewBounds, barriers)?.length === 2;
+
+  const planMove = (preview: TaskOrderPreview) => {
+    const robot = robots?.find((value) => value.robot_id === preview.target_robot_id);
+    const destination = preview.destination;
+    const zone = destination.type === "ZONE"
+      ? zones.data?.find((value) => value.zone_id === destination.zone_id && value.frame_id === facility.frame_id)
+      : zoneAt(destination.position);
+    const goal = destination.type === "COORDINATE" ? destination.position
+      : zone?.geometry.navigation_target as { x?: number; y?: number } | undefined;
+    if (!zone || zone.zone_type === "KEEP_OUT" || closedZones.includes(zone)
+        || typeof goal?.x !== "number" || typeof goal.y !== "number"
+        || (destination.type === "COORDINATE" && (destination.frame_id !== facility.frame_id || destination.position.z !== 0))) {
+      throw new ApiError(422, "CCTV 관측 구역 안의 바닥 좌표나 등록 이동 구역을 지정하세요.");
+    }
+    if (!robot || robot.pose.frame_id !== facility.frame_id) {
+      throw new ApiError(409, "선택한 로봇의 지도 좌표를 확인할 수 없습니다.");
+    }
+    const path = previewWarehouseRoute(robot.pose.position, { x: goal.x, y: goal.y }, previewBounds, barriers);
+    if (!path) throw new ApiError(422, "목적지까지의 후보 경로를 찾지 못했습니다.");
+    setCommandRobotId(robot.robot_id);
+    setTarget({ x: goal.x, y: goal.y });
+    return { frame: facility.frame_id, speed: robot.motion_limits.max_speed, route: path };
+  };
 
   useEffect(() => {
     const element = host.current;
@@ -198,6 +222,7 @@ export default function WarehouseTwinView({ robots, hazards, fall, selectedRobot
     for (const zone of zones.data ?? []) {
       if (zone.frame_id !== facility.frame_id) continue;
       const hazard = hazards.find((item) => item.zone_id === zone.zone_id);
+      if (!hazard && zone.zone_id.startsWith("cctv-coverage-")) continue;
       const color = hazard ? 0xf75c62 : zone.zone_id === selectedZoneId ? 0x3788ee : 0xb9d9fa;
       const geometry = zone.geometry as { points?: number[][]; coordinates?: number[][][] };
       const points = geometry.points ?? geometry.coordinates?.[0];
@@ -238,10 +263,10 @@ export default function WarehouseTwinView({ robots, hazards, fall, selectedRobot
       line.renderOrder = 2;
       objects.add(line);
     }
-    if (target) addPin(objects, target.x, target.y, .35, 0x3156d8, .23);
+    if (goalX !== undefined && goalY !== undefined) addPin(objects, goalX, goalY, .35, 0x3156d8, .23);
     if (fallBox) addPin(objects, fallBox.x, fallBox.y, fallBox.z + .28, 0xf04454, .36);
     draw();
-  }, [cameraId, fallBox, hazards, now, observedObjects.data, robots, selectedRobotId, selectedZoneId, target, route, workers.data, zones.data]);
+  }, [cameraId, fallBox, hazards, now, observedObjects.data, robots, selectedRobotId, selectedZoneId, goalX, goalY, route, workers.data, zones.data]);
 
   function pickDestination(event: PointerEvent<HTMLDivElement>) {
     const start = pointerStart.current;
@@ -300,21 +325,22 @@ export default function WarehouseTwinView({ robots, hazards, fall, selectedRobot
               {!commandRobot && <option value="">등록된 로봇 없음</option>}
               {robots?.map((robot) => <option key={robot.robot_id} value={robot.robot_id}>{robot.robot_id}</option>)}
             </select></label>
-            <span>목적지 ({target.x.toFixed(2)}, {target.y.toFixed(2)}) m</span>
+            <span>목적지 ({goalX?.toFixed(2)}, {goalY?.toFixed(2)}) m</span>
             <span role="status">{!origin ? "로봇 위치를 확인할 수 없습니다."
               : !route ? "선반·벽·차단 구역을 피하는 경로를 찾지 못했습니다."
               : route.length > 2 ? "선반과 벽을 피하는 후보 경로 · 미리보기"
               : "직선 후보 경로 · 미리보기"}</span>
-            {commandRobot && destinationZone && directRegisteredRoute && route ? (
-              <Link to="/site#request" className="button compact-button primary"
-                    state={{ mapFrame: facility.frame_id, mapInstruction: `${commandRobot} 로봇을 "${destinationZone.zone_id}"으로 이동해` }}>
-                {destinationZone.zone_id} 이동 지시
-              </Link>
-            ) : route && <small>{destinationZone ? "현재 어댑터는 이 경로를 실행할 수 없습니다."
-              : "등록 구역 밖은 경로 미리보기만 지원합니다."}</small>}
+            {commandRobot && destinationZone && route && target ? (
+              <button type="button" className="compact-button primary" onClick={() => setPrefill({
+                mapFrame: facility.frame_id, mapInstruction: `${commandRobot} 로봇을 좌표 (${target.x.toFixed(2)}, ${target.y.toFixed(2)})로 이동해`,
+              })}>
+                이 좌표로 이동
+              </button>
+            ) : route && <small>CCTV 관측 구역 밖은 경로 미리보기만 지원합니다.</small>}
           </>
         ) : <span>지도에서 이동할 위치를 클릭하세요.</span>}
       </div>
+      <SiteWork embedded prefill={prefill} planMove={planMove} />
       <div className="warehouse-twin-legend">
         <span>시설 지도</span><span>파랑 · 로봇</span><span>초록 · 관측 작업자</span><span>주황 · 관측 물체</span><span>빨강 · 위험</span>
       </div>

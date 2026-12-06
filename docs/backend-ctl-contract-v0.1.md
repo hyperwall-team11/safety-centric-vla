@@ -360,7 +360,7 @@ Backend는 5 Hz로 발행한다. CTL이 마지막 정상 heartbeat 후 1초 동�
 스키마 v1.1의 `COLLISION` 규칙을 판정하기 위해 Backend가 CTL의 MuJoCo ② 서비스를 호출한다. 판정과 감사 기록은 Backend(온톨로지)가 하고, MuJoCo ②는 시뮬레이션 결과만 돌려준다.
 
 - 전송: HTTP `POST /twin/simulate` (CTL 서비스, 기본 `http://127.0.0.1:8100`)
-- MuJoCo ②는 요청에 담긴 상태만으로 장면을 만들고 MuJoCo ① 정답 좌표를 읽지 않는다.
+- MuJoCo ②는 요청의 상태로 로봇과 작업자를 배치하고 MuJoCo ①의 실시간 정답 좌표를 읽지 않는다. 창고 경유점 검증은 별도로 구성한 고정 시설 충돌 형상을 함께 사용한다.
 - 작업자 위치에는 CV 위치 오차(측정값 0.15~0.20 m) 이상의 여유 반경을 더한다.
 - 긴급 정지는 이 서비스를 기다리지 않는다. `/safety/estop`과 heartbeat 경로가 우선한다.
 
@@ -371,6 +371,7 @@ Backend는 5 Hz로 발행한다. CTL이 마지막 정상 heartbeat 후 1초 동�
   - `target_pose`: `ZONE` 목적지를 `navigation_target`으로 해석한 **실제 CTL 전송 좌표**
   - `speed_limit`: 4.1절의 유효 속도 상한 `min(proposal.speed_limit, parameters.speed_limit, robot.motion_limits.max_speed)`
 - `MOVE_TO` 실행 경로: CTL 차동 구동 어댑터는 목표 방향과 5° 이내가 될 때까지 제자리 회전한 뒤 방향을 보정하며 전진한다. 실제 궤적은 현재 위치 → `target_pose` 직선에서 0.05 m(도착 판정 허용 오차) 이내에 머물러 Backend의 직선 경로 검사와 같은 경로를 쓴다. 서비스는 같은 제어기를 적분해 이 궤적을 시뮬레이션한다.
+- AMR 경유점 이동은 `backend-ctl/0.3`으로 보내고, `action.waypoints`에 순서대로 중간 바닥 좌표 `[x, y, 0]`를 넣는다. 시작점은 로봇 상태, 끝점은 `target_pose`에서 읽는다. 클릭한 바닥 좌표로 직선 이동하는 AMR 요청은 빈 `waypoints` 배열을 사용하고 동일한 고정 시설 모델로 검증한다. 서비스는 모든 구간을 동일한 차동 구동 제어기로 검사한다.
 - 좌표계는 `world`(z 위, 오른손 좌표계), 길이 단위는 m, 속도는 m/s, 각도는 rad, 시각은 ISO 8601 UTC다.
 - `snapshot_id`는 Backend가 검증에 사용한 상태를 식별하는 값이다(13.3절).
 
@@ -425,7 +426,7 @@ Backend는 5 Hz로 발행한다. CTL이 마지막 정상 heartbeat 후 1초 동�
 | `robots[].joint_positions` | rad 배열 또는 `null` | 현재 관절각. 어댑터 상태 `joints.positions`를 그대로 쓴다. `null`이면 모델 기본 자세 |
 | `robots[].holding_object_id` | 문자열 또는 `null` | 들고 있는 물체. `PLACE`에 필요 |
 | `objects[]` | `object_id`, `frame_id`, `position`(중심, m), `size`(m) | 대상 물체·상자 장애물. `MOVE_TO`에서도 장애물로 쓴다 |
-| `workers.items[].velocity` | `[vx, vy, vz]` m/s 또는 생략 | 평면 작업자 속도(#97, `vz = 0`). 있으면 `observed_at`부터 등속으로 외삽하고 예측 시간에 따라 여유 반경을 키운다. Backend가 연속 CV 관측의 위치·시각 차로 추정한다. 관측이 늦거나 식별이 모호하면 생략한다 |
+| `workers.items[].velocity` | `[vx, vy, vz]` m/s 또는 생략 | 평면 작업자 속도(#97, `vz = 0`). 있으면 `observed_at`부터 등속으로 외삽하고 예측 시간에 따라 여유 반경을 키운다. Backend가 연속 CV 관측의 위치·시각 차로 추정한다. 관측이 늦거나 식별이 모호하면 생략한다. 창고 AMR `MOVE_TO`는 최신 관측 위치와 기본 여유 반경을 기준으로 검사한다 |
 
 판정은 13.2절과 같다. `MANIPULATE`에서는 팔·공구(들고 있는 동안은 물체 포함)가 다른 물체·로봇·작업자와 닿으면 `COLLISION`(팔과 대상 물체의 접촉은 제외), 작업자와 몸 표면 거리가 기준 미만이면 `UNSAFE_DISTANCE`, 경유점 도달 오차가 0.02 m를 넘으면 `GOAL_NOT_REACHED`다.
 
